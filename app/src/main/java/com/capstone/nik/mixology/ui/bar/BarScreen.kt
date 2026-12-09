@@ -1,5 +1,13 @@
 package com.capstone.nik.mixology.ui.bar
 
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.outlined.ShoppingBasket
+import androidx.compose.material.icons.outlined.Eco
+import androidx.compose.material.icons.outlined.Science
+import androidx.compose.material.icons.outlined.WaterDrop
+import androidx.compose.material.icons.outlined.LocalDrink
+import androidx.compose.material.icons.outlined.WineBar
+import androidx.compose.material.icons.outlined.Liquor
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -125,6 +133,18 @@ internal fun barCategoryLabel(category: String): Int = when (category) {
     BarCategory.BITTERS -> R.string.bar_category_bitters
     BarCategory.FRESH -> R.string.bar_category_fresh
     else -> R.string.bar_category_other
+}
+
+/** The icon for one of the bar's shelves, also used for the shopping list's aisles. */
+internal fun aisleIcon(category: String): ImageVector = when (category) {
+    BarCategory.SPIRIT -> Icons.Outlined.LocalBar
+    BarCategory.LIQUEUR -> Icons.Outlined.Liquor
+    BarCategory.WINE -> Icons.Outlined.WineBar
+    BarCategory.MIXER -> Icons.Outlined.LocalDrink
+    BarCategory.SYRUP -> Icons.Outlined.WaterDrop
+    BarCategory.BITTERS -> Icons.Outlined.Science
+    BarCategory.FRESH -> Icons.Outlined.Eco
+    else -> Icons.Outlined.ShoppingBasket
 }
 
 @Composable

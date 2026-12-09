@@ -389,21 +389,54 @@ def edit():
     print(f"wrote {final} ({probe(final):.1f}s)")
 
 
+# The 10-second cut: (part, seconds shown, playback speed), joined with short crossfades.
+SHORT = [("title", 1.0, 1.0), ("bar", 2.0, 3.0), ("ada", 2.1, 4.5), ("search", 1.7, 2.94),
+         ("import", 1.7, 2.65), ("aisles", 1.6, 2.8), ("end", 1.4, 1.0)]
+SHORT_FADE = 0.25
+
+
+def short():
+    """Cuts a 10-second vertical short from the rendered parts."""
+    inputs, chain = [], ""
+    for i, (name, seconds, speed) in enumerate(SHORT):
+        inputs += ["-i", str(PARTS / f"{name}.mp4")]
+        chain += f"[{i}:v]setpts=(PTS-STARTPTS)/{speed},fps={FPS},trim=0:{seconds},setpts=PTS-STARTPTS[s{i}];"
+    last, offset = "[s0]", 0.0
+    for i in range(1, len(SHORT)):
+        offset += SHORT[i - 1][1] - SHORT_FADE
+        chain += f"{last}[s{i}]xfade=transition=fade:duration={SHORT_FADE}:offset={offset:.3f}[x{i}];"
+        last = f"[x{i}]"
+    out = OUT / "mixology-short-10s.mp4"
+    ffmpeg(*inputs, "-filter_complex", chain + f"{last}format=yuv420p[out]", "-map", "[out]", "-c:v", "libx264",
+           "-preset", "slow", "-crf", "20", "-movflags", "+faststart", str(out))
+    print(f"wrote {out} ({probe(out):.1f}s)")
+
+
 def main():
+    global OUT, CLIPS, PARTS
     parser = argparse.ArgumentParser()
     parser.add_argument("--only", help="comma-separated scenes to re-record")
     parser.add_argument("--edit-only", action="store_true")
+    parser.add_argument("--dark", action="store_true", help="record with the emulator in dark mode, into build/demo-dark")
+    parser.add_argument("--short", action="store_true", help="also cut the 10-second short")
     args = parser.parse_args()
+    if args.dark:
+        OUT = ROOT / "build" / "demo-dark"
+        CLIPS, PARTS = OUT / "clips", OUT / "parts"
     if not args.edit_only:
         if not EMAIL or not PASSWORD:
             parser.error("set MIXOLOGY_DEMO_EMAIL and MIXOLOGY_DEMO_PASSWORD to the demo account's login")
         only =set(args.only.split(",")) if args.only else None
         scenes = [s for s in SCENES if only is None or s[0] in only]
+        # The app follows the system theme unless Settings overrides it.
+        d.shell("cmd", "uimode", "night", "yes" if args.dark else "no")
         seed()
         fresh_app()
         for name, _, _, action, after in scenes:
             record(name, action, after)
     edit()
+    if args.short:
+        short()
 
 
 if __name__ == "__main__":

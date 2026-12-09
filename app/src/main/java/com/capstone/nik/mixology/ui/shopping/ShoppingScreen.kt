@@ -6,6 +6,20 @@ import android.content.ComponentName
 import android.content.Intent
 import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.outlined.ShoppingBasket
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +51,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import com.capstone.nik.mixology.ui.bar.aisleIcon
 import com.capstone.nik.mixology.ui.bar.barCategoryLabel
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Share
@@ -83,7 +98,6 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -235,112 +249,196 @@ fun ShoppingScreen(
             val owned = state.owned
             val listState = rememberLazyListState()
             ScrollToTopOnReselect(listState)
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .collapsingHeaderScroll(LocalCollapsingHeader.current),
-                contentPadding = PaddingValues(bottom = 24.dp),
-            ) {
-                item(key = "controls") {
-                    ShoppingControls(
-                        state = state,
-                        onByIngredientChange = onByIngredientChange,
-                        onClearChecked = onClearChecked,
-                        onShare = onShare,
-                        onDoneShopping = onOpenReview,
-                        onOpenHistory = onOpenHistory,
-                        ownedCount = owned.size,
-                        onRemoveOwned = onRemoveOwned,
-                    )
-                }
-                item(key = "add-item") { AddItemField(onAdd = onAddItem, modifier = Modifier.padding(horizontal = 16.dp)) }
-                if (state.byIngredient) {
-                    val (open, done) = state.combined.partition { !it.checked }
-                    val aisles = groupByAisle(open, state.terms)
-                    // One aisle (often "Other", before the catalog loads) needs no heading.
-                    aisles.forEach { aisle ->
-                        if (aisles.size > 1) {
-                            item(key = "aisle-${aisle.category}") { AisleHeader(aisle.category) }
-                        }
-                        combinedRows(aisle.rows, owned, onToggleCombined, onRemoveCombined)
+            // The add field stays pinned under the list, above the keyboard when it's open.
+            Column(modifier = Modifier.fillMaxSize().imePadding()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .collapsingHeaderScroll(LocalCollapsingHeader.current),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                ) {
+                    item(key = "controls") {
+                        ShoppingControls(
+                            state = state,
+                            onByIngredientChange = onByIngredientChange,
+                            onClearChecked = onClearChecked,
+                            onShare = onShare,
+                            onDoneShopping = onOpenReview,
+                            onOpenHistory = onOpenHistory,
+                            ownedCount = owned.size,
+                            onRemoveOwned = onRemoveOwned,
+                        )
                     }
-                    if (done.isNotEmpty()) {
-                        item(key = "checked-header") {
-                            CheckedHeader(done.size, checkedExpanded) { checkedExpanded = !checkedExpanded }
+                    if (state.byIngredient) {
+                        val (open, done) = state.combined.partition { !it.checked }
+                        val aisles = groupByAisle(open, state.terms)
+                        // One aisle (often "Other", before the catalog loads) needs no heading.
+                        val headed = aisles.size > 1
+                        aisles.forEach { aisle ->
+                            if (headed) {
+                                item(key = "aisle-${aisle.category}") {
+                                    CardSlice(CardPart.Top, Modifier.animateItem()) {
+                                        AisleHeader(aisle.category, aisle.rows.size)
+                                    }
+                                }
+                            }
+                            combinedRows(aisle.rows, owned, headed, muted = false, onToggleCombined, onRemoveCombined)
                         }
-                        if (checkedExpanded) {
-                            combinedRows(done.sortedBy { it.key }, owned, onToggleCombined, onRemoveCombined)
+                        if (done.isNotEmpty()) {
+                            checkedHeader(done.size, checkedExpanded) { checkedExpanded = !checkedExpanded }
+                            if (checkedExpanded) {
+                                combinedRows(done.sortedBy { it.key }, owned, headed = true, muted = true, onToggleCombined, onRemoveCombined)
+                            }
                         }
-                    }
-                } else {
-                    val (open, done) = splitChecked(state.sections)
-                    open.forEach { section ->
-                        item(key = "section-${section.drinkId}") {
-                            ShoppingSectionHeader(
-                                section = section,
-                                onDrinkClick = onDrinkClick,
-                                onRemoveDrink = onRemoveDrink,
-                                onCheckDrink = onCheckDrink,
-                            )
+                    } else {
+                        val (open, done) = splitChecked(state.sections)
+                        open.forEach { section ->
+                            item(key = "section-${section.drinkId}") {
+                                CardSlice(CardPart.Top, Modifier.animateItem()) {
+                                    ShoppingSectionHeader(
+                                        section = section,
+                                        onDrinkClick = onDrinkClick,
+                                        onRemoveDrink = onRemoveDrink,
+                                        onCheckDrink = onCheckDrink,
+                                    )
+                                }
+                            }
+                            itemsIndexed(section.items, key = { _, item -> item.id }) { index, item ->
+                                CardSlice(rowPart(index, section.items.size, headed = true), Modifier.animateItem()) {
+                                    SwipeToRemove(onRemove = { onRemove(item) }, color = cardColor(muted = false)) {
+                                        ShoppingRow(
+                                            name = item.name,
+                                            detail = null,
+                                            measure = section.measure(item),
+                                            checked = item.checked,
+                                            inBar = item.id in owned,
+                                            divider = true,
+                                            onToggle = { onToggle(item) },
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        items(section.items, key = { it.id }) { item ->
-                            SwipeToRemove(onRemove = { onRemove(item) }) {
-                                ShoppingRow(
-                                    name = item.name,
-                                    detail = null,
-                                    measure = section.measure(item),
-                                    checked = item.checked,
-                                    inBar = item.id in owned,
-                                    onToggle = { onToggle(item) },
-                                )
+                        if (done.isNotEmpty()) {
+                            checkedHeader(done.size, checkedExpanded) { checkedExpanded = !checkedExpanded }
+                            if (checkedExpanded) {
+                                itemsIndexed(done, key = { _, row -> row.item.id }) { index, row ->
+                                    CardSlice(rowPart(index, done.size, headed = true), Modifier.animateItem(), muted = true) {
+                                        SwipeToRemove(onRemove = { onRemove(row.item) }, color = cardColor(muted = true)) {
+                                            ShoppingRow(
+                                                name = row.item.name,
+                                                detail = row.drinkName,
+                                                measure = row.measure,
+                                                checked = true,
+                                                divider = true,
+                                                onToggle = { onToggle(row.item) },
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                    if (done.isNotEmpty()) {
-                        item(key = "checked-header") {
-                            CheckedHeader(done.size, checkedExpanded) { checkedExpanded = !checkedExpanded }
-                        }
-                        if (checkedExpanded) items(done, key = { it.item.id }) { row ->
-                            SwipeToRemove(onRemove = { onRemove(row.item) }) {
-                                ShoppingRow(
-                                    name = row.item.name,
-                                    detail = row.drinkName,
-                                    measure = row.measure,
-                                    checked = true,
-                                    onToggle = { onToggle(row.item) },
-                                )
-                            }
-                        }
-                    }
                 }
+                AddItemBar(onAdd = onAddItem)
             }
         }
     }
 }
 
+// --- Cards ---------------------------------------------------------------------------------
+// A card can't wrap several lazy items, so each item draws its own slice of one: the header is
+// the top, rows are the middle, and the last row rounds off the bottom.
+
+private enum class CardPart { Top, Middle, Bottom, Single }
+
+private val CardRadius = 16.dp
+
+private fun cardShape(part: CardPart): Shape = when (part) {
+    CardPart.Top -> RoundedCornerShape(topStart = CardRadius, topEnd = CardRadius)
+    CardPart.Middle -> RectangleShape
+    CardPart.Bottom -> RoundedCornerShape(bottomStart = CardRadius, bottomEnd = CardRadius)
+    CardPart.Single -> RoundedCornerShape(CardRadius)
+}
+
+/** Where row [index] of [count] sits in its card; [headed] when a header slice sits above it. */
+private fun rowPart(index: Int, count: Int, headed: Boolean): CardPart {
+    val first = index == 0 && !headed
+    val last = index == count - 1
+    return when {
+        first && last -> CardPart.Single
+        first -> CardPart.Top
+        last -> CardPart.Bottom
+        else -> CardPart.Middle
+    }
+}
+
+/** The card colour; opaque even when muted, so a swipe's red background can't show through. */
+@Composable
+private fun cardColor(muted: Boolean): Color {
+    val colors = MaterialTheme.colorScheme
+    return if (muted) colors.surface.copy(alpha = 0.5f).compositeOver(colors.background) else colors.surface
+}
+
+@Composable
+private fun CardSlice(
+    part: CardPart,
+    modifier: Modifier = Modifier,
+    muted: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    val startsCard = part == CardPart.Top || part == CardPart.Single
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = if (startsCard) 12.dp else 0.dp)
+            .clip(cardShape(part))
+            .background(cardColor(muted)),
+    ) { content() }
+}
+
 private fun LazyListScope.combinedRows(
     rows: List<CombinedShoppingItem>,
     owned: Set<Long>,
+    headed: Boolean,
+    muted: Boolean,
     onToggle: (CombinedShoppingItem) -> Unit,
     onRemove: (CombinedShoppingItem) -> Unit,
 ) {
-    items(rows, key = { "combined-${it.key}" }) { row ->
-        SwipeToRemove(onRemove = { onRemove(row) }) {
-            // Several drinks' measures don't add up, so say how many drinks need it instead.
-            val drinks = row.drinkNames.size
-            ShoppingRow(
-                name = row.name,
-                detail = row.drinkNames.joinToString(" · ").takeIf { it.isNotEmpty() },
-                measure = if (row.measure.isEmpty() && drinks > 1) {
-                    pluralStringResource(R.plurals.shopping_drink_count, drinks, drinks)
-                } else {
-                    row.measure
-                },
-                checked = row.checked,
-                inBar = row.items.any { it.id in owned },
-                onToggle = { onToggle(row) },
-            )
+    itemsIndexed(rows, key = { _, row -> "combined-${row.key}" }) { index, row ->
+        CardSlice(rowPart(index, rows.size, headed), Modifier.animateItem(), muted = muted) {
+            SwipeToRemove(onRemove = { onRemove(row) }, color = cardColor(muted)) {
+                // Several drinks' measures don't add up, so say how many drinks need it instead.
+                val drinks = row.drinkNames.size
+                ShoppingRow(
+                    name = row.name,
+                    detail = row.drinkNames.joinToString(" · ").takeIf { it.isNotEmpty() },
+                    measure = if (row.measure.isEmpty() && drinks > 1) {
+                        pluralStringResource(R.plurals.shopping_drink_count, drinks, drinks)
+                    } else {
+                        row.measure
+                    },
+                    checked = row.checked,
+                    inBar = row.items.any { it.id in owned },
+                    divider = headed || index > 0,
+                    onToggle = { onToggle(row) },
+                )
+            }
+        }
+    }
+}
+
+/** The muted card at the bottom that holds checked items until they're cleared. */
+private fun LazyListScope.checkedHeader(count: Int, expanded: Boolean, onToggle: () -> Unit) {
+    item(key = "checked-header") {
+        CardSlice(
+            part = if (expanded) CardPart.Top else CardPart.Single,
+            modifier = Modifier.animateItem(),
+            muted = true,
+        ) {
+            CheckedHeader(count, expanded, onToggle)
         }
     }
 }
@@ -359,7 +457,7 @@ private fun ShoppingControls(
     val colors = MaterialTheme.colorScheme
     val allDone = state.total > 0 && state.checkedCount == state.total
     var overflow by remember { mutableStateOf(false) }
-    Column(modifier = Modifier.padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 8.dp)) {
+    Column(modifier = Modifier.padding(horizontal = 16.dp).padding(top = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SingleChoiceSegmentedButtonRow(modifier = Modifier.weight(1f)) {
                 SegmentedButton(
@@ -405,17 +503,47 @@ private fun ShoppingControls(
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = if (allDone) {
-                    stringResource(R.string.shopping_all_done)
-                } else {
-                    pluralStringResource(R.plurals.shopping_progress, state.total, state.checkedCount, state.total)
-                },
-                modifier = Modifier.weight(1f).testTag("shopping_progress"),
-                style = MaterialTheme.typography.titleSmall,
-                color = if (allDone) colors.primary else colors.onSurface,
-            )
+            // Progress as one pill: the count, then a short bar (or a tick once everything's in).
+            Surface(
+                modifier = Modifier.weight(1f),
+                shape = CircleShape,
+                color = colors.surface,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = if (allDone) {
+                            stringResource(R.string.shopping_all_done)
+                        } else {
+                            pluralStringResource(R.plurals.shopping_progress, state.total, state.checkedCount, state.total)
+                        },
+                        modifier = Modifier.weight(1f).testTag("shopping_progress"),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (allDone) colors.primary else colors.onSurface,
+                    )
+                    if (allDone) {
+                        Icon(
+                            Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = colors.primary,
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            progress = { if (state.total == 0) 0f else state.checkedCount.toFloat() / state.total },
+                            modifier = Modifier.width(64.dp),
+                            strokeCap = StrokeCap.Round,
+                            gapSize = 0.dp,
+                            drawStopIndicator = {},
+                        )
+                    }
+                }
+            }
             if (state.checkedCount > 0) {
                 // Done shopping reviews what was bought and offers to move it into My Bar.
                 FilledTonalButton(onClick = onDoneShopping, modifier = Modifier.testTag("shopping_done")) {
@@ -423,15 +551,10 @@ private fun ShoppingControls(
                 }
             }
         }
-        LinearProgressIndicator(
-            progress = { if (state.total == 0) 0f else state.checkedCount.toFloat() / state.total },
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-            drawStopIndicator = {},
-        )
         if (ownedCount > 0) {
             Surface(
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("shopping_owned_banner"),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(CardRadius),
                 color = colors.secondaryContainer,
             ) {
                 Row(
@@ -459,6 +582,18 @@ private fun ShoppingControls(
     }
 }
 
+/** The add field pinned under the list. */
+@Composable
+private fun AddItemBar(onAdd: (String) -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.background,
+        shadowElevation = 8.dp,
+    ) {
+        AddItemField(onAdd = onAdd, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp))
+    }
+}
+
 /** A field for adding anything to the list (ice, cups, limes), filed under "Other". */
 @Composable
 private fun AddItemField(onAdd: (String) -> Unit, modifier: Modifier = Modifier) {
@@ -469,13 +604,15 @@ private fun AddItemField(onAdd: (String) -> Unit, modifier: Modifier = Modifier)
             text = ""
         }
     }
+    val surface = MaterialTheme.colorScheme.surface
     OutlinedTextField(
         value = text,
         onValueChange = { text = it },
         modifier = modifier.fillMaxWidth().padding(bottom = 4.dp).testTag("shopping_add_field"),
         placeholder = { Text(stringResource(R.string.shopping_add_item_hint)) },
         singleLine = true,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(CardRadius),
+        colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = surface, unfocusedContainerColor = surface),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { submit() }),
         trailingIcon = {
@@ -490,30 +627,62 @@ private fun AddItemField(onAdd: (String) -> Unit, modifier: Modifier = Modifier)
     )
 }
 
-/** Heads one aisle of the By ingredient list, using My Bar's shelf names. */
+/** A round tinted badge holding a card header's icon. */
 @Composable
-private fun AisleHeader(category: String) {
-    Text(
-        text = stringResource(barCategoryLabel(category)),
+private fun HeaderIcon(icon: ImageVector) {
+    Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)
-            .semantics { heading() }
-            .testTag("shopping_aisle_$category"),
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
+            .size(36.dp)
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+private fun CountBadge(count: Int) {
+    Text(
+        text = count.toString(),
+        modifier = Modifier
+            .background(MaterialTheme.colorScheme.secondaryContainer, CircleShape)
+            .padding(horizontal = 10.dp, vertical = 2.dp),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSecondaryContainer,
     )
 }
 
-/** Heads the bottom of the list, where checked items wait until they're cleared. */
+/** Heads one aisle card of the By ingredient list, using My Bar's shelf names. */
+@Composable
+private fun AisleHeader(category: String, count: Int) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
+            .semantics(mergeDescendants = true) { heading() }
+            .testTag("shopping_aisle_$category"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        HeaderIcon(aisleIcon(category))
+        Text(
+            text = stringResource(barCategoryLabel(category)),
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        CountBadge(count)
+    }
+}
+
+/** Heads the checked card, which can fold away. */
 @Composable
 private fun CheckedHeader(count: Int, expanded: Boolean, onToggle: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 12.dp)
             .clickable(onClickLabel = stringResource(if (expanded) R.string.shopping_hide_checked else R.string.shopping_show_checked)) { onToggle() }
-            .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)
+            .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp)
             .semantics(mergeDescendants = true) { heading() }
             .testTag("shopping_checked_header"),
         verticalAlignment = Alignment.CenterVertically,
@@ -540,13 +709,26 @@ private fun ShoppingSectionHeader(
     onCheckDrink: (String) -> Unit = {},
 ) {
     val drink = section.drink
+    // Open sections only hold what's still to buy.
+    val left = section.items.count { !it.checked }
     if (drink == null) {
-        Text(
-            text = stringResource(R.string.shopping_other),
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
+                .semantics(mergeDescendants = true) { heading() },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            HeaderIcon(Icons.Outlined.ShoppingBasket)
+            Text(
+                text = stringResource(R.string.shopping_other),
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            CountBadge(left)
+        }
         return
     }
     var menu by remember { mutableStateOf(false) }
@@ -554,7 +736,7 @@ private fun ShoppingSectionHeader(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(role = Role.Button) { onDrinkClick(drink) }
-            .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+            .padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 8.dp)
             .testTag("shopping_section_${section.drinkId}"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -562,8 +744,8 @@ private fun ShoppingSectionHeader(
         DrinkImage(
             url = drink.thumb,
             modifier = Modifier
-                .size(56.dp)
-                .clip(RoundedCornerShape(8.dp)),
+                .size(48.dp)
+                .clip(RoundedCornerShape(12.dp)),
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -573,8 +755,6 @@ private fun ShoppingSectionHeader(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            // Open sections only hold what's still to buy.
-            val left = section.items.count { !it.checked }
             Text(
                 text = pluralStringResource(R.plurals.shopping_left, left, left),
                 style = MaterialTheme.typography.bodySmall,
@@ -612,6 +792,7 @@ private fun ShoppingSectionHeader(
 @Composable
 private fun SwipeToRemove(
     onRemove: () -> Unit,
+    color: Color,
     content: @Composable () -> Unit,
 ) {
     val dismissState = rememberSwipeToDismissBoxState(
@@ -628,6 +809,7 @@ private fun SwipeToRemove(
         state = dismissState,
         enableDismissFromStartToEnd = false,
         backgroundContent = {
+            // The card slice around this clips it, so the red follows the card's corners.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -647,7 +829,7 @@ private fun SwipeToRemove(
         val removeLabel = stringResource(R.string.shopping_remove_item)
         Box(
             Modifier
-                .background(MaterialTheme.colorScheme.background)
+                .background(color)
                 .testTag("shopping_row")
                 .semantics {
                     customActions = listOf(CustomAccessibilityAction(removeLabel) { onRemove(); true })
@@ -664,57 +846,90 @@ private fun ShoppingRow(
     checked: Boolean,
     onToggle: () -> Unit,
     inBar: Boolean = false,
+    divider: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            // One focusable row for TalkBack, announced as a checkbox, instead of a row plus a box.
-            .toggleable(value = checked, role = Role.Checkbox, onValueChange = { onToggle() })
-            .padding(start = 8.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Checkbox(checked = checked, onCheckedChange = null)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = name,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (checked) colors.onSurfaceVariant else colors.onSurface,
-                textDecoration = if (checked) TextDecoration.LineThrough else TextDecoration.None,
+    val nameColor by animateColorAsState(
+        targetValue = if (checked) colors.onSurfaceVariant.copy(alpha = 0.6f) else colors.onSurface,
+        label = "shopping_row_name",
+    )
+    val showInBar = inBar && !checked
+    Column {
+        if (divider) {
+            HorizontalDivider(
+                modifier = Modifier.padding(start = 56.dp, end = 16.dp),
+                thickness = 1.dp,
+                color = colors.outline.copy(alpha = 0.25f),
             )
-            if (inBar && !checked) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.testTag("shopping_in_bar"),
-                ) {
-                    Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp), tint = colors.primary)
-                    Text(
-                        text = stringResource(R.string.shopping_in_bar),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.primary,
-                    )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                // One focusable row for TalkBack, announced as a checkbox, instead of a row plus a box.
+                .toggleable(value = checked, role = Role.Checkbox, onValueChange = { onToggle() })
+                .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = checked, onCheckedChange = null, modifier = Modifier.padding(end = 16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = nameColor,
+                    textDecoration = if (checked) TextDecoration.LineThrough else TextDecoration.None,
+                )
+                // "In your bar" and the drinks it's for share one line.
+                if (showInBar || detail != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (showInBar) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.testTag("shopping_in_bar"),
+                            ) {
+                                Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp), tint = colors.primary)
+                                Text(
+                                    text = stringResource(R.string.shopping_in_bar),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.primary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        if (detail != null) {
+                            if (showInBar) {
+                                Text("·", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                            }
+                            Text(
+                                text = detail,
+                                modifier = Modifier.weight(1f, fill = false),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
-            if (detail != null) {
+            if (measure.isNotEmpty()) {
+                // A soft chip with tabular figures so amounts line up down the card.
                 Text(
-                    text = detail,
-                    style = MaterialTheme.typography.bodySmall,
+                    text = measure,
+                    modifier = Modifier
+                        .padding(start = 8.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.surfaceVariant)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                     color = colors.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
                 )
             }
-        }
-        if (measure.isNotEmpty()) {
-            Text(
-                text = measure,
-                modifier = Modifier.padding(start = 8.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                fontFamily = FontFamily.Monospace,
-                color = colors.onSurfaceVariant,
-                textAlign = TextAlign.End,
-            )
         }
     }
 }

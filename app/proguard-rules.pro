@@ -25,3 +25,5 @@
 -dontwarn retrofit2.Platform$Java8
 -dontwarn javax.annotation.**
 -dontwarn com.google.errorprone.annotations.**
+# Play review ktx references a compile-time-only annotation that is not shipped at runtime.
+-dontwarn com.google.android.gms.common.annotation.NoNullnessRewrite

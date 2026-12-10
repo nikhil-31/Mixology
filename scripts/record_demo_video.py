@@ -430,10 +430,15 @@ def main():
         scenes = [s for s in SCENES if only is None or s[0] in only]
         # The app follows the system theme unless Settings overrides it.
         d.shell("cmd", "uimode", "night", "yes" if args.dark else "no")
-        seed()
-        fresh_app()
-        for name, _, _, action, after in scenes:
-            record(name, action, after)
+        try:
+            seed()
+            fresh_app()
+            for name, _, _, action, after in scenes:
+                record(name, action, after)
+        finally:
+            # Don't leave the emulator dark after a dark recording.
+            if args.dark:
+                d.shell("cmd", "uimode", "night", "no")
     edit()
     if args.short:
         short()

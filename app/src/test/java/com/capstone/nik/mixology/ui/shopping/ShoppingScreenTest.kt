@@ -13,6 +13,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import org.junit.Assert.assertTrue
 import com.capstone.nik.mixology.data.Drink
 import com.capstone.nik.mixology.data.ShoppingItemEntity
@@ -443,5 +448,54 @@ class ShoppingScreenTest {
         val spirit = composeRule.onNodeWithTag("shopping_aisle_spirit").fetchSemanticsNode().positionInRoot.y
         val fresh = composeRule.onNodeWithTag("shopping_aisle_fresh").fetchSemanticsNode().positionInRoot.y
         assertTrue(spirit < fresh)
+    }
+
+    @Test
+    fun aisleHeaders_showACount_thatTalkBackReadsAsLeft() {
+        val daiquiri = ShoppingSection(
+            "2", Drink("2", "Daiquiri", ""), listOf(ShoppingItemEntity(id = 4, name = "Lime", drinkId = "2")),
+        )
+        composeRule.setContent {
+            MixologyTheme {
+                ShoppingScreen(
+                    state = ShoppingUiState(
+                        sections = listOf(margaritaSection, daiquiri),
+                        byIngredient = true,
+                        terms = mapOf("tequila" to "spirit", "lime" to "fresh"),
+                    ),
+                    onToggle = {}, onRemove = {}, onClearChecked = {},
+                )
+            }
+        }
+        composeRule.onAllNodesWithTag("shopping_count_badge", useUnmergedTree = true).assertCountEquals(2)
+        composeRule.onAllNodesWithContentDescription("1 left", useUnmergedTree = true).assertCountEquals(2)
+    }
+
+    @Test
+    fun addField_staysPinned_underALongList() {
+        val items = (1L..40L).map { ShoppingItemEntity(id = it, name = "Item $it", drinkId = "") }
+        composeRule.setContent {
+            MixologyTheme {
+                ShoppingScreen(
+                    state = ShoppingUiState(sections = listOf(ShoppingSection("", null, items)), byIngredient = false),
+                    onToggle = {}, onRemove = {}, onClearChecked = {},
+                )
+            }
+        }
+        // Scrolled to the bottom, the top of the list is gone but the add field is still there.
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Item 40"))
+        composeRule.onNodeWithText("Item 1").assertDoesNotExist()
+        composeRule.onNodeWithTag("shopping_add_field").assertIsDisplayed()
+    }
+
+    @Test
+    fun rowPart_roundsTheRightCorners() {
+        assertEquals(CardPart.Single, rowPart(index = 0, count = 1, headed = false))
+        assertEquals(CardPart.Top, rowPart(index = 0, count = 3, headed = false))
+        assertEquals(CardPart.Middle, rowPart(index = 1, count = 3, headed = false))
+        assertEquals(CardPart.Bottom, rowPart(index = 2, count = 3, headed = false))
+        // Under a header slice, the first row is never the card's top.
+        assertEquals(CardPart.Bottom, rowPart(index = 0, count = 1, headed = true))
+        assertEquals(CardPart.Middle, rowPart(index = 0, count = 2, headed = true))
     }
 }

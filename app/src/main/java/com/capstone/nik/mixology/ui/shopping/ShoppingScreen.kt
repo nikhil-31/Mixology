@@ -49,6 +49,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import com.capstone.nik.mixology.ui.bar.aisleIcon
@@ -352,7 +353,7 @@ fun ShoppingScreen(
 // A card can't wrap several lazy items, so each item draws its own slice of one: the header is
 // the top, rows are the middle, and the last row rounds off the bottom.
 
-private enum class CardPart { Top, Middle, Bottom, Single }
+internal enum class CardPart { Top, Middle, Bottom, Single }
 
 private val CardRadius = 16.dp
 
@@ -364,7 +365,7 @@ private fun cardShape(part: CardPart): Shape = when (part) {
 }
 
 /** Where row [index] of [count] sits in its card; [headed] when a header slice sits above it. */
-private fun rowPart(index: Int, count: Int, headed: Boolean): CardPart {
+internal fun rowPart(index: Int, count: Int, headed: Boolean): CardPart {
     val first = index == 0 && !headed
     val last = index == count - 1
     return when {
@@ -642,9 +643,13 @@ private fun HeaderIcon(icon: ImageVector) {
 
 @Composable
 private fun CountBadge(count: Int) {
+    // A bare number means nothing to TalkBack, so it reads "3 left".
+    val description = pluralStringResource(R.plurals.shopping_left, count, count)
     Text(
         text = count.toString(),
         modifier = Modifier
+            .semantics { contentDescription = description }
+            .testTag("shopping_count_badge")
             .background(MaterialTheme.colorScheme.secondaryContainer, CircleShape)
             .padding(horizontal = 10.dp, vertical = 2.dp),
         style = MaterialTheme.typography.labelMedium,

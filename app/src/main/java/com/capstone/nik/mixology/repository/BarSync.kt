@@ -129,7 +129,17 @@ class NetworkBarSync internal constructor(
     }
 
     private suspend fun pull(session: Session) {
-        pendingChanges().forEach { send(it) }
+        pendingChanges().forEach { change ->
+            try {
+                send(change)
+            } catch (error: HttpException) {
+                if (!isRefusal(error.code())) throw error
+                // The server said no. Dropping the edit keeps it from failing every sync
+                // from now on; the pull below then shows what the server holds.
+                Log.w(TAG, "Bar edit refused, dropping it", error)
+                settle(change)
+            }
+        }
         var state = service.bar()
         var remote = state.ingredients
         val local = dao.getAll().map { it.name }
@@ -200,6 +210,13 @@ class NetworkBarSync internal constructor(
                 null
             }
         }
+        settle(change)
+        // A 404 carries no bar, so ask for it to keep recommendations current.
+        publish(state ?: if (pendingChanges().isEmpty()) service.bar() else return)
+    }
+
+    /** Forgets [change] once answered, unless a newer edit to the same name replaced it. */
+    private fun settle(change: Change) {
         synchronized(pending) {
             val key = change.name.lowercase()
             if (pending[key] == change) {
@@ -207,9 +224,13 @@ class NetworkBarSync internal constructor(
                 persistPending()
             }
         }
-        // A 404 carries no bar, so ask for it to keep recommendations current.
-        publish(state ?: if (pendingChanges().isEmpty()) service.bar() else return)
     }
+
+    /**
+     * The server heard the edit and said no. Busy (429), timed out (408), signed out (401)
+     * and update required (426) are worth sending again.
+     */
+    private fun isRefusal(code: Int): Boolean = code in 400..499 && code !in setOf(401, 408, 426, 429)
 
     /**
      * Takes the server's recommendations, unless more edits are still on their way

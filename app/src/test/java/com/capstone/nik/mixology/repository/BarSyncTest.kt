@@ -270,6 +270,43 @@ class BarSyncTest {
     }
 
     @Test
+    fun savedEditTheServerRefusesIsDroppedSoLaterSyncsStillPull() = runTest {
+        prefs.edit()
+            .putString("account", "uid-1")
+            .putStringSet("pending", setOf("+Bad name", "+Rum"))
+            .commit()
+        service.ingredients += "Gin"
+        service.onAdd = { body ->
+            if (body.name == "Bad name") {
+                throw HttpException(
+                    retrofit2.Response.error<Any>(422, "{\"detail\":\"unknown ingredient\"}".toResponseBody()),
+                )
+            }
+        }
+        newSync()
+        runCurrent()
+
+        assertEquals(setOf("Gin", "Rum"), localBar())
+        assertEquals(listOf("Gin", "Rum"), service.ingredients)
+        assertEquals(emptySet<String>(), prefs.getStringSet("pending", emptySet()))
+    }
+
+    @Test
+    fun savedEditTheServerIsTooBusyForWaits() = runTest {
+        prefs.edit()
+            .putString("account", "uid-1")
+            .putStringSet("pending", setOf("+Rum"))
+            .commit()
+        service.onAdd = {
+            throw HttpException(retrofit2.Response.error<Any>(429, "{\"detail\":\"Slow down\"}".toResponseBody()))
+        }
+        newSync()
+        runCurrent()
+
+        assertEquals(setOf("+Rum"), prefs.getStringSet("pending", emptySet()))
+    }
+
+    @Test
     fun recommendationsComeFromBarResponsesWithOwnRecipesFirst() = runTest {
         prefs.edit().putString("account", "uid-1").commit()
         service.ingredients += "Gin"

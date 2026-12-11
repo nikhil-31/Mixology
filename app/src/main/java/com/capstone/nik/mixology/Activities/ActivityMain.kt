@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import com.capstone.nik.mixology.ui.tour.WelcomeTourPreferences
 import com.capstone.nik.mixology.ui.tour.WelcomeTourScreen
@@ -49,6 +50,8 @@ class ActivityMain : AppCompatActivity() {
 
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Before super: it swaps the launch theme for AppTheme.NoActionBar.
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         // Not again when the activity is recreated, such as on rotation.
         if (savedInstanceState == null) {

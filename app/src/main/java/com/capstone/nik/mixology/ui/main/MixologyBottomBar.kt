@@ -8,6 +8,8 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LocalBar
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.HorizontalDivider
@@ -16,7 +18,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -102,56 +108,17 @@ fun MixologyBottomBar(
     onReselect: (DrawerDestination) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
-    val haptics = LocalHapticFeedback.current
     Column {
         // A hairline so the bar doesn't melt into the page, most of all in dark mode.
         HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.6f))
         NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp) {
             bottomNavItems.forEach { item ->
-                val selected = currentDestination.isSelectedBottomNav(item)
-                val label = stringResource(item.titleRes)
-                val badge = if (item.destination == DrawerDestination.Shopping) shoppingLeft else 0
-                val badgeDescription = pluralStringResource(R.plurals.nav_bottom_badge, badge, badge)
+                val tab = rememberNavTab(item, currentDestination, shoppingLeft, onDestinationSelected, onReselect)
                 NavigationBarItem(
-                    selected = selected,
-                    onClick = {
-                        if (selected) {
-                            onReselect(item.destination)
-                        } else {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onDestinationSelected(item.destination)
-                        }
-                    },
-                    icon = {
-                        BadgedBox(
-                            badge = {
-                                if (badge > 0) {
-                                    Badge(
-                                        containerColor = colors.primary,
-                                        contentColor = colors.onPrimary,
-                                        modifier = Modifier
-                                            .testTag("bottom_badge_$label")
-                                            .clearAndSetSemantics { contentDescription = badgeDescription },
-                                    ) {
-                                        Text(if (badge > BADGE_MAX) "$BADGE_MAX+" else badge.toString())
-                                    }
-                                }
-                            },
-                        ) {
-                            Icon(
-                                imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                contentDescription = null,
-                            )
-                        }
-                    },
-                    label = {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            maxLines = 1,
-                        )
-                    },
+                    selected = tab.selected,
+                    onClick = tab.onClick,
+                    icon = { NavTabIcon(item, tab) },
+                    label = { NavTabLabel(tab) },
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = colors.primary,
                         selectedTextColor = colors.primary,
@@ -160,9 +127,122 @@ fun MixologyBottomBar(
                         unselectedIconColor = colors.onSurfaceVariant,
                         unselectedTextColor = colors.onSurfaceVariant,
                     ),
-                    modifier = Modifier.testTag("bottom_$label"),
+                    modifier = Modifier.testTag("bottom_${tab.label}"),
                 )
             }
         }
     }
+}
+
+/**
+ * The same tabs as [MixologyBottomBar], down the side for wide windows (tablets, phones in
+ * landscape). Tags match the bottom bar's so UI tests find the tabs on either.
+ */
+@Composable
+fun MixologyNavigationRail(
+    currentDestination: DrawerDestination,
+    onDestinationSelected: (DrawerDestination) -> Unit,
+    modifier: Modifier = Modifier,
+    shoppingLeft: Int = 0,
+    onReselect: (DrawerDestination) -> Unit = {},
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(modifier = modifier) {
+        NavigationRail(
+            containerColor = colors.surface,
+            // The shell's Scaffold has already applied the system bar insets.
+            windowInsets = WindowInsets(0, 0, 0, 0),
+            modifier = Modifier.testTag("navigation_rail"),
+        ) {
+            bottomNavItems.forEach { item ->
+                val tab = rememberNavTab(item, currentDestination, shoppingLeft, onDestinationSelected, onReselect)
+                NavigationRailItem(
+                    selected = tab.selected,
+                    onClick = tab.onClick,
+                    icon = { NavTabIcon(item, tab) },
+                    label = { NavTabLabel(tab) },
+                    colors = NavigationRailItemDefaults.colors(
+                        selectedIconColor = colors.primary,
+                        selectedTextColor = colors.primary,
+                        indicatorColor = colors.primary.copy(alpha = 0.16f),
+                        unselectedIconColor = colors.onSurfaceVariant,
+                        unselectedTextColor = colors.onSurfaceVariant,
+                    ),
+                    modifier = Modifier.testTag("bottom_${tab.label}"),
+                )
+            }
+        }
+        VerticalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.6f))
+    }
+}
+
+/** What one tab shows and does, shared by the bottom bar and the rail. */
+private class NavTab(
+    val selected: Boolean,
+    val label: String,
+    val badge: Int,
+    val badgeDescription: String,
+    val onClick: () -> Unit,
+)
+
+@Composable
+private fun rememberNavTab(
+    item: BottomNavItem,
+    currentDestination: DrawerDestination,
+    shoppingLeft: Int,
+    onDestinationSelected: (DrawerDestination) -> Unit,
+    onReselect: (DrawerDestination) -> Unit,
+): NavTab {
+    val haptics = LocalHapticFeedback.current
+    val selected = currentDestination.isSelectedBottomNav(item)
+    val badge = if (item.destination == DrawerDestination.Shopping) shoppingLeft else 0
+    return NavTab(
+        selected = selected,
+        label = stringResource(item.titleRes),
+        badge = badge,
+        badgeDescription = pluralStringResource(R.plurals.nav_bottom_badge, badge, badge),
+        onClick = {
+            if (selected) {
+                onReselect(item.destination)
+            } else {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onDestinationSelected(item.destination)
+            }
+        },
+    )
+}
+
+@Composable
+private fun NavTabIcon(item: BottomNavItem, tab: NavTab) {
+    val colors = MaterialTheme.colorScheme
+    BadgedBox(
+        badge = {
+            if (tab.badge > 0) {
+                Badge(
+                    containerColor = colors.primary,
+                    contentColor = colors.onPrimary,
+                    modifier = Modifier
+                        .testTag("bottom_badge_${tab.label}")
+                        .clearAndSetSemantics { contentDescription = tab.badgeDescription },
+                ) {
+                    Text(if (tab.badge > BADGE_MAX) "$BADGE_MAX+" else tab.badge.toString())
+                }
+            }
+        },
+    ) {
+        Icon(
+            imageVector = if (tab.selected) item.selectedIcon else item.unselectedIcon,
+            contentDescription = null,
+        )
+    }
+}
+
+@Composable
+private fun NavTabLabel(tab: NavTab) {
+    Text(
+        text = tab.label,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = if (tab.selected) FontWeight.SemiBold else FontWeight.Medium,
+        maxLines = 1,
+    )
 }

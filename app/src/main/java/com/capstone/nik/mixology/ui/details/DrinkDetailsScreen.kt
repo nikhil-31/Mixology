@@ -102,6 +102,8 @@ fun DrinkDetailsRoute(
     viewModel: DrinkDetailsViewModel = hiltViewModel(),
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     wrapInScaffold: Boolean = true,
+    /** The page reaches under the status bar, so the photo starts at the top of the screen. */
+    edgeToEdge: Boolean = false,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -140,7 +142,7 @@ fun DrinkDetailsRoute(
     if (wrapInScaffold) {
         DrinkDetailsScaffold(
             showUpNavigation = showUpNavigation,
-            edgeToEdge = false,
+            edgeToEdge = edgeToEdge,
             onBack = { viewModel.onIntent(DrinkDetailsIntent.Back) },
             onShare = { viewModel.onIntent(DrinkDetailsIntent.Share) },
             onEdit = if (state.isUserRecipe) {

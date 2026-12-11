@@ -113,4 +113,31 @@ class MixologyBottomBarTest {
         composeRule.onNodeWithTag("bottom_Home").performClick()
         assertTrue(selected.single() is DrawerDestination.RecipesHome)
     }
+
+    @Test
+    fun navigationRail_showsTheSameTabs_andReportsSelectionAndReselect() {
+        val selected = mutableListOf<DrawerDestination>()
+        val reselected = mutableListOf<DrawerDestination>()
+        composeRule.setContent {
+            MixologyTheme {
+                MixologyNavigationRail(
+                    currentDestination = DrawerDestination.Bar,
+                    onDestinationSelected = { selected.add(it) },
+                    onReselect = { reselected.add(it) },
+                    shoppingLeft = 2,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("navigation_rail").assertIsDisplayed()
+        composeRule.onNodeWithText("Home").assertIsDisplayed()
+        composeRule.onNodeWithText("Ada").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_badge_Shopping", useUnmergedTree = true)
+            .assertContentDescriptionEquals("2 items to buy")
+        composeRule.onNodeWithTag("bottom_My Bar").performClick()
+        composeRule.onNodeWithTag("bottom_Shopping").performClick()
+
+        assertTrue(reselected.single() is DrawerDestination.Bar)
+        assertTrue(selected.single() is DrawerDestination.Shopping)
+    }
 }

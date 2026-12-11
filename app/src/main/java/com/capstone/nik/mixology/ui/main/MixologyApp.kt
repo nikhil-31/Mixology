@@ -2,6 +2,30 @@ package com.capstone.nik.mixology.ui.main
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.core.view.WindowCompat
+import com.capstone.nik.mixology.ui.theme.PosterScrimCenter
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -115,10 +139,12 @@ fun MixologyApp(
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
     val twoPane = windowSizeClass.widthSizeClass == WindowWidthSizeClass.Expanded
+    val useRail = usesNavigationRail(windowSizeClass.widthSizeClass)
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val route = navBackStackEntry?.destination?.route
     val destination = rememberTabDestination(route, navBackStackEntry?.arguments)
     val overlay = isOverlayRoute(route)
+    val underStatusBar = drawsUnderStatusBar(route)
     val showTwoPane = showsTwoPaneDetails(twoPane, route, destination)
     val selectDrinkTwoPane = rememberUpdatedState(showTwoPane)
     val context = LocalContext.current
@@ -255,6 +281,24 @@ fun MixologyApp(
     header.enabled = !overlay && destination !is DrawerDestination.Ada
     LaunchedEffect(destination, overlay) { header.expand() }
 
+    val shoppingLeft by bottomBarViewModel.shoppingLeft.collectAsStateWithLifecycle()
+    val onTabSelected: (DrawerDestination) -> Unit = { viewModel.onIntent(MainIntent.SelectDestination(it)) }
+    // Light status bar icons over the details photo; the theme's own choice everywhere else.
+    val lightBackground = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        DisposableEffect(underStatusBar, lightBackground) {
+            val window = activity?.window
+            window?.let {
+                WindowCompat.getInsetsController(it, view).isAppearanceLightStatusBars =
+                    lightBackground && !underStatusBar
+            }
+            onDispose {
+                window?.let { WindowCompat.getInsetsController(it, view).isAppearanceLightStatusBars = lightBackground }
+            }
+        }
+    }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
@@ -265,11 +309,14 @@ fun MixologyApp(
                         enabled = true,
                     )
                 }
-                if (!overlay) {
-                    val shoppingLeft by bottomBarViewModel.shoppingLeft.collectAsStateWithLifecycle()
+                AnimatedVisibility(
+                    visible = !overlay && !useRail,
+                    enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                    exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+                ) {
                     MixologyBottomBar(
                         currentDestination = destination,
-                        onDestinationSelected = { viewModel.onIntent(MainIntent.SelectDestination(it)) },
+                        onDestinationSelected = onTabSelected,
                         shoppingLeft = shoppingLeft,
                         onReselect = { header.requestScrollToTop() },
                     )
@@ -277,12 +324,32 @@ fun MixologyApp(
             }
         },
         containerColor = MaterialTheme.colorScheme.background,
-    ) { padding ->
+    ) { scaffoldPadding ->
+        val layoutDirection = LocalLayoutDirection.current
+        // Details puts its photo behind the status bar and pads its own buttons below it.
+        val padding = if (underStatusBar) scaffoldPadding.withoutTop(layoutDirection) else scaffoldPadding
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .consumeWindowInsets(padding),
+        ) {
+            AnimatedVisibility(
+                visible = !overlay && useRail,
+                enter = expandHorizontally(expandFrom = Alignment.Start) + fadeIn(),
+                exit = shrinkHorizontally(shrinkTowards = Alignment.Start) + fadeOut(),
+            ) {
+                MixologyNavigationRail(
+                    currentDestination = destination,
+                    onDestinationSelected = onTabSelected,
+                    shoppingLeft = shoppingLeft,
+                    onReselect = { header.requestScrollToTop() },
+                )
+            }
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .consumeWindowInsets(padding),
+                    .weight(1f)
+                    .fillMaxHeight(),
             ) {
                 if (!overlay) {
                     ScreenHeader(
@@ -316,12 +383,14 @@ fun MixologyApp(
                         },
                     )
                 }
-                connectionBannerError(online, serverReachable)?.let { error ->
-                    OfflineBanner(error = error, onRetry = networkMonitor::retry)
-                }
-                if (trialDaysLeft != null && !overlay && destination is DrawerDestination.RecipesHome) {
-                    TrialEndingBanner(daysLeft = trialDaysLeft, onSubscribe = onSubscribe)
-                }
+                ConnectionBanner(
+                    error = connectionBannerError(online, serverReachable),
+                    onRetry = networkMonitor::retry,
+                )
+                AnimatedTrialEndingBanner(
+                    daysLeft = trialDaysLeft.takeIf { !overlay && destination is DrawerDestination.RecipesHome },
+                    onSubscribe = onSubscribe,
+                )
                 CompositionLocalProvider(LocalCollapsingHeader provides header) {
                     Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         NavHost(
@@ -629,15 +698,19 @@ fun MixologyApp(
                                     name = entry.arguments?.getString("name").orEmpty(),
                                     thumb = entry.arguments?.getString("thumb").orEmpty(),
                                 )
-                                DrinkDetailsRoute(
-                                    drink = drink,
-                                    showUpNavigation = true,
-                                    onBack = { navController.navigateUp() },
-                                    onEditRecipe = { id ->
-                                        navController.navigate(recipeEditorRoute(id)) { launchSingleTop = true }
-                                    },
-                                    wrapInScaffold = true,
-                                )
+                                Box {
+                                    DrinkDetailsRoute(
+                                        drink = drink,
+                                        showUpNavigation = true,
+                                        onBack = { navController.navigateUp() },
+                                        onEditRecipe = { id ->
+                                            navController.navigate(recipeEditorRoute(id)) { launchSingleTop = true }
+                                        },
+                                        wrapInScaffold = true,
+                                        edgeToEdge = true,
+                                    )
+                                    StatusBarScrim()
+                                }
                             }
                         }
                         if (showTwoPane) {
@@ -661,6 +734,67 @@ fun MixologyApp(
             }
         }
     }
+}
+
+/** Tablets and phones in landscape get a navigation rail down the side instead of the bottom bar. */
+internal fun usesNavigationRail(widthSizeClass: WindowWidthSizeClass): Boolean =
+    widthSizeClass != WindowWidthSizeClass.Compact
+
+/** Full-screen details draws its photo behind the status bar. */
+internal fun drawsUnderStatusBar(route: String?): Boolean = isDetailsRoute(route)
+
+private fun PaddingValues.withoutTop(layoutDirection: LayoutDirection) = PaddingValues(
+    start = calculateStartPadding(layoutDirection),
+    top = 0.dp,
+    end = calculateEndPadding(layoutDirection),
+    bottom = calculateBottomPadding(),
+)
+
+/** Keeps the status bar's light icons readable over a bright photo or a scrolled light page. */
+@Composable
+private fun StatusBarScrim() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .windowInsetsTopHeight(WindowInsets.statusBars)
+            .background(Brush.verticalGradient(listOf(PosterScrimCenter, Color.Transparent))),
+    )
+}
+
+/** Holds on to the last non-null value, so an exit animation still has something to show. */
+@Composable
+private fun <T : Any> rememberLastNonNull(value: T?): T? {
+    val last = remember { arrayOfNulls<Any>(1) }
+    if (value != null) last[0] = value
+    @Suppress("UNCHECKED_CAST")
+    return value ?: last[0] as T?
+}
+
+/** [OfflineBanner] sliding in and out as the connection drops and comes back. */
+@Composable
+internal fun ConnectionBanner(error: ConnectionError?, onRetry: () -> Unit) {
+    val shown = rememberLastNonNull(error)
+    AnimatedVisibility(
+        visible = error != null,
+        enter = expandVertically() + fadeIn(),
+        exit = shrinkVertically() + fadeOut(),
+    ) {
+        if (shown != null) OfflineBanner(error = shown, onRetry = onRetry)
+    }
+}
+
+/** [TrialEndingBanner] when [daysLeft] is set, animated in and out. */
+@Composable
+internal fun AnimatedTrialEndingBanner(daysLeft: Int?, onSubscribe: () -> Unit) {
+    val shown = rememberLastNonNull(daysLeft)
+    AnimatedVisibility(
+        visible = daysLeft != null,
+        enter = expandVertically() + fadeIn(),
+        exit = shrinkVertically() + fadeOut(),
+    ) {
+        if (shown != null) TrialEndingBanner(daysLeft = shown, onSubscribe = onSubscribe)
+    }
+}
 
 @Composable
 internal fun ScreenHeader(

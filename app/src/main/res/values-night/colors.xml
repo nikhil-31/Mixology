@@ -7,4 +7,5 @@
     <color name="material_gray_200">#221C1A</color>
 
     <color name="primary_text">#F5EBE6</color>
+    <color name="splash_background">#100E0D</color>
 </resources>

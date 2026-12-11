@@ -17,6 +17,8 @@ import com.capstone.nik.mixology.Network.NetworkMonitor
 import com.capstone.nik.mixology.ui.theme.MixologyTheme
 import kotlinx.coroutines.test.runTest
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -197,5 +199,58 @@ class MixologyAppChromeTest {
         assertEquals(ConnectionError.NO_CONNECTION, connectionBannerError(online = false, serverReachable = false))
         assertEquals(ConnectionError.SERVER_UNREACHABLE, connectionBannerError(online = true, serverReachable = false))
         assertNull(connectionBannerError(online = true, serverReachable = true))
+    }
+
+    @Test
+    fun connectionBanner_slidesOutWithTheLastError_thenGoes() {
+        var error by mutableStateOf<ConnectionError?>(ConnectionError.SERVER_UNREACHABLE)
+        composeRule.setContent {
+            MixologyTheme {
+                ConnectionBanner(error = error, onRetry = {})
+            }
+        }
+        composeRule.onNodeWithText("Can’t reach Mixology").assertIsDisplayed()
+
+        composeRule.mainClock.autoAdvance = false
+        error = null
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeByFrame()
+        // Mid-animation it still says what was wrong, rather than going blank.
+        composeRule.onNodeWithText("Can’t reach Mixology").assertExists()
+
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("offline_banner").assertDoesNotExist()
+
+        error = ConnectionError.NO_CONNECTION
+        composeRule.onNodeWithText("No internet connection").assertIsDisplayed()
+    }
+
+    @Test
+    fun trialBanner_hidesWhenNotOnHome() {
+        var days by mutableStateOf<Int?>(2)
+        composeRule.setContent {
+            MixologyTheme {
+                AnimatedTrialEndingBanner(daysLeft = days, onSubscribe = {})
+            }
+        }
+        composeRule.onNodeWithText("Your free trial ends in 2 days").assertIsDisplayed()
+        days = null
+        composeRule.onNodeWithTag("trial_ending_banner").assertDoesNotExist()
+    }
+
+    @Test
+    fun wideWindowsUseTheRail() {
+        assertFalse(usesNavigationRail(WindowWidthSizeClass.Compact))
+        assertTrue(usesNavigationRail(WindowWidthSizeClass.Medium))
+        assertTrue(usesNavigationRail(WindowWidthSizeClass.Expanded))
+    }
+
+    @Test
+    fun onlyFullScreenDetailsDrawsUnderTheStatusBar() {
+        assertTrue(drawsUnderStatusBar(DETAILS_ROUTE))
+        assertFalse(drawsUnderStatusBar(RECIPES_HOME_ROUTE))
+        assertFalse(drawsUnderStatusBar(SEARCH_ROUTE))
+        assertFalse(drawsUnderStatusBar(null))
     }
 }

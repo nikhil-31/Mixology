@@ -83,7 +83,8 @@ class CatalogViewModel @Inject constructor(
         viewModelScope.launch {
             if (fromUser) setState { copy(refreshing = true) }
             try {
-                repository.refreshCatalogs()
+                // A pull asks the server again; opening the tab or a retry keeps a recent load.
+                repository.refreshCatalogs(force = fromUser)
                 setState { copy(loading = false, error = null) }
             } catch (e: CancellationException) {
                 throw e

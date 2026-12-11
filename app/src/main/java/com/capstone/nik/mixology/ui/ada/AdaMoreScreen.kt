@@ -42,7 +42,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.capstone.nik.mixology.R
 import com.capstone.nik.mixology.data.Drink
 import com.capstone.nik.mixology.ui.components.DrinkCard
+import com.capstone.nik.mixology.ui.components.DrinkGridSkeleton
 import com.capstone.nik.mixology.ui.components.DrinkListItem
+import com.capstone.nik.mixology.ui.components.DrinkListSkeleton
 import com.capstone.nik.mixology.ui.components.DrinkViewToggle
 import com.capstone.nik.mixology.ui.components.EmptyState
 import com.capstone.nik.mixology.ui.mvi.CollectMviEffects
@@ -120,6 +122,15 @@ fun AdaMoreScreen(
                         title = stringResource(R.string.ada_more_empty),
                         modifier = Modifier.align(Alignment.Center),
                     )
+                    // The first page: placeholders in the shape of what's coming.
+                    state.loading && state.drinks.isEmpty() && state.error == null -> if (state.listView) {
+                        DrinkListSkeleton(modifier = Modifier.testTag("ada_more_loading"))
+                    } else {
+                        DrinkGridSkeleton(
+                            modifier = Modifier.testTag("ada_more_loading"),
+                            minCellSize = GridMinCell,
+                        )
+                    }
                     state.listView -> AdaMoreList(state, onLoadMore, onRetry, onDrinkClick, onToggleSaved)
                     else -> AdaMoreGrid(state, onLoadMore, onRetry, onDrinkClick, onToggleSaved)
                 }
@@ -148,21 +159,22 @@ private fun AdaMoreGrid(
         if (nearEnd && state.hasMore && !state.loading) onLoadMore()
     }
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 160.dp),
+        columns = GridCells.Adaptive(minSize = GridMinCell),
         state = gridState,
         modifier = Modifier.fillMaxSize().testTag("ada_more_grid"),
         contentPadding = PaddingValues(6.dp, 6.dp, 6.dp, 50.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        items(state.drinks, key = { it.id }) { drink ->
+        items(state.drinks, key = { it.id }, contentType = { "drink" }) { drink ->
             DrinkCard(
                 item = drink,
                 onClick = { onDrinkClick(drink) },
                 onToggleSaved = { onToggleSaved(drink) },
+                modifier = Modifier.fillMaxWidth().animateItem(),
             )
         }
-        item(key = "ada_more_footer", span = { GridItemSpan(maxLineSpan) }) {
+        item(key = "ada_more_footer", span = { GridItemSpan(maxLineSpan) }, contentType = "footer") {
             AdaMoreFooter(state, onRetry)
         }
     }
@@ -192,10 +204,15 @@ private fun AdaMoreList(
         modifier = Modifier.fillMaxSize().testTag("ada_more_list"),
         contentPadding = PaddingValues(bottom = 50.dp),
     ) {
-        lazyListItems(state.drinks, key = { it.id }) { drink ->
-            DrinkListItem(drink = drink, onDrinkClick = onDrinkClick, onToggleSaved = onToggleSaved)
+        lazyListItems(state.drinks, key = { it.id }, contentType = { "drink" }) { drink ->
+            DrinkListItem(
+                drink = drink,
+                onDrinkClick = onDrinkClick,
+                onToggleSaved = onToggleSaved,
+                modifier = Modifier.animateItem(),
+            )
         }
-        item(key = "ada_more_footer") {
+        item(key = "ada_more_footer", contentType = "footer") {
             AdaMoreFooter(state, onRetry)
         }
     }
@@ -223,6 +240,9 @@ private fun AdaMoreFooter(state: AdaMoreUiState, onRetry: () -> Unit) {
         }
     }
 }
+
+/** The narrowest a grid card gets; the loading placeholders use it too, to match the columns. */
+private val GridMinCell = 160.dp
 
 /** Start the next page this many items before the end. */
 private const val LOAD_AHEAD = 6

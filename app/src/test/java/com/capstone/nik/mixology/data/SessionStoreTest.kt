@@ -3,6 +3,10 @@ package com.capstone.nik.mixology.data
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -14,6 +18,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
 class SessionStoreTest {
@@ -23,6 +28,39 @@ class SessionStoreTest {
     @Before
     fun setUp() {
         context.getSharedPreferences("mixology_session", Context.MODE_PRIVATE).edit().clear().commit()
+    }
+
+    @Test
+    fun account_changesWithWhoIsSignedIn_notWithTheToken() = runTest {
+        val store = SessionStore(context)
+        val seen = mutableListOf<AccountState?>()
+        backgroundScope.launch { store.account.collect { seen += it } }
+        runCurrent()
+
+        store.save("token", 3600, "ada@example.com", "Ada", uid = "uid-1", access = "trial")
+        runCurrent()
+        store.save("token-2", 3600, "ada@example.com", "Ada", uid = "uid-1", access = "trial")
+        runCurrent()
+        store.updateAccess("subscribed")
+        runCurrent()
+        store.updateAccess("free")
+        runCurrent()
+        store.clear()
+        runCurrent()
+        // A session from before the uid was stored is told apart by its email.
+        store.save("token-3", 3600, "grace@example.com", "Grace")
+        runCurrent()
+
+        assertEquals(
+            listOf(
+                null,
+                AccountState("uid-1", free = false),
+                AccountState("uid-1", free = true),
+                null,
+                AccountState("grace@example.com", free = false),
+            ),
+            seen,
+        )
     }
 
     @Test

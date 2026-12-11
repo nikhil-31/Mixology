@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.capstone.nik.mixology.FakeCocktailService
 import com.capstone.nik.mixology.MainDispatcherRule
 import com.capstone.nik.mixology.Network.remoteModel.CocktailDbResponse
+import com.capstone.nik.mixology.catalog
 import com.capstone.nik.mixology.cocktailDrink
 import com.capstone.nik.mixology.data.Drink
 import com.capstone.nik.mixology.data.DrinkFilter
@@ -85,6 +86,128 @@ class DrinkRepositoryTest {
         val drinks = repository.observeDrinks(DrinkFilter.GIN).first()
         assertEquals(listOf("Gin Fizz"), drinks.map { it.name })
         assertTrue(database.drinkDao().getRecipes().isEmpty())
+    }
+
+    @Test
+    fun refreshCatalogs_keepsARecentLoad_unlessForcedOrOld() = runTest {
+        var now = 0L
+        repository.clock = { now }
+        service.categories = catalog("Cocktail")
+
+        repository.refreshCatalogs()
+        repository.refreshCatalogs()
+        assertEquals(1, service.catalogLoads)
+        assertEquals(listOf("Cocktail"), repository.observeCatalog(FilterKind.DRINK_TYPE).first())
+
+        service.categories = catalog("Cocktail", "Shake")
+        repository.refreshCatalogs(force = true)
+        assertEquals(2, service.catalogLoads)
+        assertEquals(listOf("Cocktail", "Shake"), repository.observeCatalog(FilterKind.DRINK_TYPE).first())
+
+        now += DrinkRepository.CATALOG_MAX_AGE_MS
+        repository.refreshCatalogs()
+        assertEquals(3, service.catalogLoads)
+    }
+
+    @Test
+    fun refreshCatalogs_thatFailed_isTriedAgainByTheNextCaller() = runTest {
+        service.failWithIo = true
+        assertTrue(runCatching { repository.refreshCatalogs() }.isFailure)
+
+        service.failWithIo = false
+        service.categories = catalog("Cocktail")
+        repository.refreshCatalogs()
+        assertEquals(listOf("Cocktail"), repository.observeCatalog(FilterKind.DRINK_TYPE).first())
+    }
+
+    @Test
+    fun ingredientSearches_keepOnlyTheLatestLists_andEveryCatalogFilter() = runTest {
+        service.ingredient = CocktailDbResponse(listOf(cocktailDrink("2", "Gin Fizz")))
+        repository.fetchAndCache(DrinkFilter.GIN)
+        val searched = (1..25).map { DrinkFilter.dynamic(FilterKind.INGREDIENT, "Term $it") }
+        searched.forEach { repository.fetchAndCache(it) }
+
+        assertTrue(repository.hasFetched(DrinkFilter.GIN))
+        assertFalse(repository.hasFetched(searched.first()))
+        assertTrue(repository.hasFetched(searched.last()))
+        assertEquals(20, searched.count { repository.hasFetched(it) })
+    }
+
+    @Test
+    fun shoppingItems_checkedOrRemovedTogether_areSentAsOneChange() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        var pushes = 0
+        val sync = object : ShoppingSync {
+            override fun push() {
+                pushes++
+            }
+            override suspend fun sync() = true
+        }
+        val repo = DrinkRepository(
+            database.drinkDao(),
+            database.shoppingDao(),
+            database.barDao(),
+            service,
+            context,
+            shoppingSync = sync,
+        )
+        repo.addToShoppingList(
+            Drink(
+                id = "1",
+                name = "Margarita",
+                thumb = "",
+                ingredients = listOf(
+                    IngredientMeasure("Lime", "1"),
+                    IngredientMeasure("Salt", "1 pinch"),
+                    IngredientMeasure("lime", "1"),
+                ),
+            ),
+        )
+        val items = repo.observeShopping().first()
+        assertEquals(listOf("Lime", "Salt"), items.map { it.name })
+        assertEquals(1, pushes)
+
+        repo.setShoppingItemsChecked(items.map { it.id }, checked = true)
+        assertTrue(repo.observeShopping().first().all { it.checked })
+        assertEquals(2, pushes)
+
+        repo.removeShoppingItems(items.map { it.id })
+        assertTrue(repo.observeShopping().first().isEmpty())
+        assertEquals(3, pushes)
+
+        // Nothing to change is nothing to send.
+        repo.removeShoppingItems(emptyList())
+        assertEquals(3, pushes)
+    }
+
+    @Test
+    fun getSavedSync_asksTheServerOnlyUntilASyncHasWorked() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        var syncs = 0
+        var done = false
+        val savedSync = object : SavedSync {
+            override val savedIds: StateFlow<Set<String>> = MutableStateFlow(emptySet())
+            override val notes: StateFlow<Map<String, String>> = MutableStateFlow(emptyMap())
+            override val synced: Boolean get() = done
+            override fun push(id: String, saved: Boolean) = Unit
+            override fun pushNotes(id: String, notes: String) = Unit
+            override suspend fun sync() {
+                syncs++
+                done = true
+            }
+        }
+        val repo = DrinkRepository(
+            database.drinkDao(),
+            database.shoppingDao(),
+            database.barDao(),
+            service,
+            context,
+            savedSync = savedSync,
+        )
+
+        assertTrue(repo.getSavedSync().isEmpty())
+        assertTrue(repo.getSavedSync().isEmpty())
+        assertEquals(1, syncs)
     }
 
     @Test

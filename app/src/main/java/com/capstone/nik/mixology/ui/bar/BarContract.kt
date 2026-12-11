@@ -50,6 +50,11 @@ data class BarUiState(
     /** The rest of the almost-drinks: something has to be bought. */
     val needsShopping: List<BarAlmostDrink>
         get() = almost.filterNot { it.makeableWithSwaps }
+
+    /** [bar] in lowercase, built once per state on first use, so [inBar] is a lookup, not a scan. */
+    internal val barKeys: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        bar.mapTo(HashSet(bar.size)) { it.lowercase() }
+    }
 }
 
 /** One shelf of the bar: a [BarCategory] and the ingredients on it. */
@@ -174,8 +179,7 @@ internal fun groupBar(
     return BarCategory.all.mapNotNull { category -> grouped[category]?.let { BarGroup(category, it) } }
 }
 
-internal fun BarUiState.inBar(name: String): Boolean =
-    bar.any { it.equals(name, ignoreCase = true) }
+internal fun BarUiState.inBar(name: String): Boolean = name.lowercase() in barKeys
 
 sealed interface BarIntent {
     data object Load : BarIntent

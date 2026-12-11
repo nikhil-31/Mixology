@@ -10,6 +10,29 @@
 -keep class com.capstone.nik.mixology.data.CatalogSeedPayload { *; }
 -keep class com.capstone.nik.mixology.data.CatalogSeedDrink { *; }
 -keep class com.capstone.nik.mixology.ui.model.IngredientMeasure { *; }
+
+# Gson models outside remoteModel. Gson reads and writes these by field name through
+# reflection, so the fields keep their names and the constructors stay for it to call.
+# Request and response bodies declared beside their Retrofit service:
+-keep class com.capstone.nik.mixology.Network.BarStateDto { <fields>; <init>(...); }
+-keep class com.capstone.nik.mixology.Network.BarIngredientsBody { <fields>; <init>(...); }
+-keep class com.capstone.nik.mixology.Network.BarIngredientBody { <fields>; <init>(...); }
+-keep class com.capstone.nik.mixology.Network.RatingDto { <fields>; <init>(...); }
+-keep class com.capstone.nik.mixology.Network.RatingWrite { <fields>; <init>(...); }
+-keep class com.capstone.nik.mixology.Network.RemoteShoppingItem { <fields>; <init>(...); }
+-keep class com.capstone.nik.mixology.Network.RemoteShoppingTrip { <fields>; <init>(...); }
+-keep class com.capstone.nik.mixology.Network.ShoppingTripWrite { <fields>; <init>(...); }
+-keep class com.capstone.nik.mixology.Network.SavedSyncDto { <fields>; <init>(...); }
+-keep class com.capstone.nik.mixology.Network.NoteBody { <fields>; <init>(...); }
+# Sent to the server and stored as JSON in the shopping_trips table:
+-keep class com.capstone.nik.mixology.data.ShoppingTripItem { <fields>; <init>(...); }
+# Stored as JSON in the shopping_sync preferences (a private class in ShoppingSync.kt):
+-keep class com.capstone.nik.mixology.repository.ShoppingBase { <fields>; <init>(...); }
+
+# Anything else Gson maps by annotation, enum constants included, keeps those members.
+-keepclassmembers class * {
+  @com.google.gson.annotations.SerializedName <fields>;
+}
 -keep class com.google.gson.reflect.TypeToken { *; }
 -keep class * extends com.google.gson.reflect.TypeToken
 -keep class * implements com.google.gson.TypeAdapterFactory

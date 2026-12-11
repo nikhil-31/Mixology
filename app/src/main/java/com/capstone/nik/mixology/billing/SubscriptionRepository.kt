@@ -7,8 +7,11 @@ import com.capstone.nik.mixology.Network.remoteModel.PlayVerifyRequest
 import com.capstone.nik.mixology.data.SessionStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -89,6 +92,12 @@ class SubscriptionRepository @Inject constructor(
         access is Access.Free || requested
     }.stateIn(scope, SharingStarted.Eagerly, _access.value is Access.Free)
 
+    /** The `/billing/status` request on its way, and whose account it is for. */
+    private class StatusRequest(val uid: String, val load: Deferred<Unit>)
+
+    private val statusLock = Any()
+    private var statusRequest: StatusRequest? = null
+
     /** Store product ids to sell, from the backend. */
     var products: List<String> = DEFAULT_PRODUCTS
         private set
@@ -110,17 +119,49 @@ class SubscriptionRepository @Inject constructor(
         }
     }
 
-    /** Reloads access from the backend; keeps the last known value when offline. */
-    suspend fun refresh(): Access {
-        if (sessionStore.current() == null) return Access.Unknown
+    /**
+     * Reloads access from the backend; keeps the last known value when offline. A call made
+     * while another is waiting on the backend shares that answer instead of asking twice,
+     * as when sign-in and the activity's resume both refresh on a cold start.
+     */
+    suspend fun refresh(): Access = reload(joinInFlight = true)
+
+    /**
+     * [joinInFlight] false is for after a purchase was verified: a request already on its way
+     * may predate the purchase, so a new one is made once that has finished.
+     */
+    private suspend fun reload(joinInFlight: Boolean): Access {
+        val uid = sessionStore.current()?.uid ?: return Access.Unknown
+        val load = synchronized(statusLock) {
+            val running = statusRequest?.takeIf { it.uid == uid && it.load.isActive }
+            if (running != null && joinInFlight) {
+                running.load
+            } else {
+                // In the repository's scope, so one caller leaving doesn't fail the others.
+                val load = scope.async(start = CoroutineStart.LAZY) {
+                    running?.load?.join()
+                    loadStatus(uid)
+                }
+                statusRequest = StatusRequest(uid, load)
+                load
+            }
+        }
+        // Started out here, so nothing it sets off runs while the lock is held.
+        load.start()
+        load.await()
+        return _access.value
+    }
+
+    private suspend fun loadStatus(uid: String) {
         try {
-            apply(billingService.status())
+            val status = billingService.status()
+            // Not for an account that signed out, or changed, while the backend was answering.
+            if (sessionStore.current()?.uid == uid) apply(status)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
             // Offline or a server error: keep what we had.
         }
-        return _access.value
     }
 
     /**
@@ -136,7 +177,7 @@ class SubscriptionRepository @Inject constructor(
     /** Sends a completed store purchase to the backend, then reloads access. */
     suspend fun recordPurchase(purchase: StorePurchase): Access {
         billingService.verifyPlay(PlayVerifyRequest(purchase.token, purchase.productId))
-        return refresh()
+        return reload(joinInFlight = false)
     }
 
     /**
@@ -155,7 +196,7 @@ class SubscriptionRepository @Inject constructor(
                 if (error.isTransient()) unchecked = error
             }
         }
-        val subscribed = refresh() is Access.Subscribed
+        val subscribed = reload(joinInFlight = false) is Access.Subscribed
         // A purchase the backend never got to look at isn't "nothing to restore".
         if (!subscribed) unchecked?.let { throw it }
         return subscribed

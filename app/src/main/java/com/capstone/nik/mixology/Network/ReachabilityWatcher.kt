@@ -1,6 +1,7 @@
 package com.capstone.nik.mixology.Network
 
 import com.capstone.nik.mixology.BuildConfig
+import dagger.Lazy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +34,9 @@ fun interface ServerProbe {
  * any other call. Any answer but 503 counts as reachable, the same rule the interceptor uses.
  */
 class HealthProbe @Inject constructor(
-    private val client: OkHttpClient,
+    // Lazy: the client is first needed when the server stops answering, and is then built
+    // on the IO thread below rather than on the main thread when the app starts.
+    private val client: Lazy<OkHttpClient>,
 ) : ServerProbe {
     override suspend fun ping(): Boolean = withContext(Dispatchers.IO) {
         val request = Request.Builder()
@@ -41,7 +44,7 @@ class HealthProbe @Inject constructor(
             .cacheControl(CacheControl.FORCE_NETWORK)
             .build()
         try {
-            client.newCall(request).execute().use { it.code != SERVICE_UNAVAILABLE }
+            client.get().newCall(request).execute().use { it.code != SERVICE_UNAVAILABLE }
         } catch (e: IOException) {
             false
         }

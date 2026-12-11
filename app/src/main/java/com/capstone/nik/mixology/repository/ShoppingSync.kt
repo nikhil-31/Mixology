@@ -36,6 +36,13 @@ interface ShoppingSync {
     /** Sends any unsent edits, then pulls the account's list into the local database. */
     suspend fun sync(): Boolean
 
+    /**
+     * [sync]; with [fresh] false, a sync already on its way is waited for instead of
+     * starting another. Only for callers that don't know of a change that sync may have
+     * missed: after something else changed the account's list (Ada, say), call [sync].
+     */
+    suspend fun sync(fresh: Boolean): Boolean = sync()
+
     companion object {
         /** For tests and previews: the list stays on the device. */
         val None = object : ShoppingSync {
@@ -70,13 +77,14 @@ class NetworkShoppingSync internal constructor(
     )
 
     private val lock = Mutex()
+    private val runs = SharedRun<Boolean>(scope)
     private val gson = Gson()
 
     init {
         scope.launch {
-            // Signing in (or starting signed in) brings the account's list down.
-            sessionStore.session.collect { session ->
-                if (session != null) sync()
+            // Signing in (or starting signed in) brings the account's list down; a renewed token doesn't.
+            sessionStore.account.collect { account ->
+                if (account != null) sync(fresh = false) else runs.forget()
             }
         }
     }
@@ -92,10 +100,14 @@ class NetworkShoppingSync internal constructor(
         }
     }
 
-    override suspend fun sync(): Boolean {
+    override suspend fun sync(): Boolean = sync(fresh = true)
+
+    override suspend fun sync(fresh: Boolean): Boolean {
         val session = sessionStore.current() ?: return true
-        return lock.withLock {
-            runCatchingNetwork { pull(session) }
+        return runs.run(session.accountState(), join = !fresh) {
+            lock.withLock {
+                runCatchingNetwork { pull(session) }
+            }
         }
     }
 

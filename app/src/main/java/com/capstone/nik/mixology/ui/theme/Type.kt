@@ -28,6 +28,20 @@ val MixologySectionTitle = TextStyle(
 )
 
 val MixologyTypography = Typography(
+    displaySmall = TextStyle(
+        fontFamily = MixologySans,
+        fontWeight = FontWeight.Bold,
+        fontSize = 36.sp,
+        lineHeight = 44.sp,
+        letterSpacing = (-0.4).sp,
+    ),
+    /** Section headings: 20sp bold. */
+    headlineSmall = TextStyle(
+        fontFamily = MixologySans,
+        fontWeight = FontWeight.Bold,
+        fontSize = 20.sp,
+        lineHeight = 24.sp,
+    ),
     titleLarge = TextStyle(
         fontFamily = MixologySans,
         fontWeight = FontWeight.Bold,

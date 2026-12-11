@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -19,7 +18,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items as lazyListItems
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -27,7 +25,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.LocalBar
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -37,7 +34,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -51,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
@@ -67,7 +64,9 @@ import com.capstone.nik.mixology.R
 import com.capstone.nik.mixology.data.Drink
 import com.capstone.nik.mixology.repository.FilterKind
 import com.capstone.nik.mixology.ui.components.DrinkCard
+import com.capstone.nik.mixology.ui.components.DrinkGridSkeleton
 import com.capstone.nik.mixology.ui.components.DrinkListItem
+import com.capstone.nik.mixology.ui.components.DrinkListSkeleton
 import com.capstone.nik.mixology.ui.components.DrinkViewToggle
 import com.capstone.nik.mixology.ui.components.EmptyState
 import com.capstone.nik.mixology.ui.components.IngredientImage
@@ -237,7 +236,12 @@ fun SearchScreen(
                 }
                 when {
                     state.loading && state.results.isEmpty() && state.myRecipes.isEmpty() ->
-                        CircularProgressIndicator(Modifier.align(Alignment.Center))
+                        // Clipped, so a placeholder taller than the space above the keyboard stays inside it.
+                        if (state.listView) {
+                            DrinkListSkeleton(modifier = Modifier.clipToBounds())
+                        } else {
+                            DrinkGridSkeleton(modifier = Modifier.clipToBounds(), minCellSize = ResultMinCell)
+                        }
                     state.errorRes != null -> EmptyState(
                         icon = Icons.Outlined.CloudOff,
                         title = stringResource(state.errorRes),
@@ -255,49 +259,60 @@ fun SearchScreen(
                     state.empty -> SearchEmptyResults(
                         query = state.query,
                         mode = state.mode,
-                        modifier = Modifier.align(Alignment.Center).padding(horizontal = 32.dp),
+                        modifier = Modifier.align(Alignment.Center),
                     )
                     state.listView -> LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 50.dp),
                     ) {
                         if (state.myRecipes.isNotEmpty()) {
-                            item(key = "my_recipes_header") { SearchSectionHeader(R.string.my_recipes_title, "search_my_recipes") }
-                            lazyListItems(state.myRecipes, key = { it.id }) { item ->
-                                DrinkListItem(drink = item, onDrinkClick = onDrinkClick, onToggleSaved = onToggleSaved)
+                            item(key = "my_recipes_header", contentType = "header") {
+                                SearchSectionHeader(R.string.my_recipes_title, "search_my_recipes")
+                            }
+                            lazyListItems(state.myRecipes, key = { it.id }, contentType = { "drink" }) { item ->
+                                DrinkListItem(
+                                    drink = item,
+                                    onDrinkClick = onDrinkClick,
+                                    onToggleSaved = onToggleSaved,
+                                    modifier = Modifier.animateItem(),
+                                )
                             }
                             if (state.results.isNotEmpty()) {
-                                item(key = "catalog_header") { SearchSectionHeader(R.string.search_catalog_results, "search_catalog") }
+                                item(key = "catalog_header", contentType = "header") {
+                                    SearchSectionHeader(R.string.search_catalog_results, "search_catalog")
+                                }
                             }
                         }
-                        lazyListItems(state.results, key = { it.id }) { item ->
+                        lazyListItems(state.results, key = { it.id }, contentType = { "drink" }) { item ->
                             DrinkListItem(
                                 drink = item,
                                 onDrinkClick = onDrinkClick,
                                 onToggleSaved = onToggleSaved,
+                                modifier = Modifier.animateItem(),
                             )
                         }
                     }
                     else -> LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 160.dp),
+                        columns = GridCells.Adaptive(minSize = ResultMinCell),
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(6.dp, 6.dp, 6.dp, 50.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         if (state.myRecipes.isNotEmpty()) {
-                            item(key = "my_recipes_header", span = { GridItemSpan(maxLineSpan) }) {
+                            item(key = "my_recipes_header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
                                 SearchSectionHeader(R.string.my_recipes_title, "search_my_recipes")
                             }
-                            items(state.myRecipes, key = { it.id }) { item ->
+                            items(state.myRecipes, key = { it.id }, contentType = { "drink" }) { item ->
                                 DrinkCard(
                                     item = item,
                                     onClick = { onDrinkClick(item) },
                                     onToggleSaved = { onToggleSaved(item) },
+                                    modifier = Modifier.fillMaxWidth().animateItem(),
                                 )
                             }
                             if (state.results.isNotEmpty()) {
-                                item(key = "catalog_header", span = { GridItemSpan(maxLineSpan) }) {
+                                item(key = "catalog_header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
                                     SearchSectionHeader(R.string.search_catalog_results, "search_catalog")
                                 }
                             }
@@ -305,11 +320,13 @@ fun SearchScreen(
                         items(
                             items = state.results,
                             key = { item -> item.id },
+                            contentType = { "drink" },
                         ) { item ->
                             DrinkCard(
                                 item = item,
                                 onClick = { onDrinkClick(item) },
                                 onToggleSaved = { onToggleSaved(item) },
+                                modifier = Modifier.fillMaxWidth().animateItem(),
                             )
                         }
                     }
@@ -385,46 +402,21 @@ private fun SearchEmptyResults(
     } else {
         R.string.search_empty_hint_name
     }
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Surface(
-            modifier = Modifier.size(88.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Outlined.LocalBar,
-                    contentDescription = null,
-                    modifier = Modifier.size(40.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        Text(
-            text = stringResource(R.string.search_empty_title),
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
-        )
-        if (query.isNotBlank()) {
+    EmptyState(
+        icon = Icons.Outlined.LocalBar,
+        title = stringResource(R.string.search_empty_title),
+        modifier = modifier,
+        body = if (query.isNotBlank()) stringResource(R.string.search_empty_query, query) else null,
+        // The hint is a second line of text, so it takes the slot under the body.
+        action = {
             Text(
-                text = stringResource(R.string.search_empty_query, query),
-                style = MaterialTheme.typography.bodyLarge,
+                text = stringResource(hintRes),
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
-        }
-        Text(
-            text = stringResource(hintRes),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-    }
+        },
+    )
 }
 
 @Composable
@@ -432,10 +424,6 @@ private fun SearchModeChips(
     mode: SearchMode,
     onModeSelected: (SearchMode) -> Unit,
 ) {
-    val modes = listOf(
-        SearchMode.NAME to R.string.search_mode_name,
-        SearchMode.INGREDIENT to R.string.search_mode_ingredient,
-    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -443,7 +431,7 @@ private fun SearchModeChips(
             .padding(horizontal = 12.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        modes.forEach { (value, titleRes) ->
+        SearchModes.forEach { (value, titleRes) ->
             FilterChip(
                 selected = mode == value,
                 onClick = { onModeSelected(value) },
@@ -452,3 +440,11 @@ private fun SearchModeChips(
         }
     }
 }
+
+private val SearchModes = listOf(
+    SearchMode.NAME to R.string.search_mode_name,
+    SearchMode.INGREDIENT to R.string.search_mode_ingredient,
+)
+
+// Two columns still fit a 320dp screen with the gutters.
+private val ResultMinCell = 150.dp

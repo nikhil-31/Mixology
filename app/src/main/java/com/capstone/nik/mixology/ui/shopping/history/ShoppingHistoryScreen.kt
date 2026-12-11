@@ -40,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -48,8 +49,6 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -57,7 +56,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.capstone.nik.mixology.R
 import com.capstone.nik.mixology.data.ShoppingTrip
 import com.capstone.nik.mixology.data.ShoppingTripItem
+import com.capstone.nik.mixology.ui.components.EmptyState
 import com.capstone.nik.mixology.ui.mvi.CollectMviEffects
+import com.capstone.nik.mixology.ui.shopping.MeasureChip
 import java.util.Date
 
 @Composable
@@ -105,7 +106,10 @@ fun ShoppingHistoryScreen(
             onRefresh = onRefresh,
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
-            val groups = groupTripsByDay(state.trips, nowMillis)
+            // Regrouped when the trips change or the day rolls over, not on every pass.
+            val today = startOfDay(nowMillis)
+            val groups = remember(state.trips, today) { groupTripsByDay(state.trips, today) }
+            val formats = rememberTripFormats()
             if (state.loaded && groups.isEmpty()) {
                 HistoryEmpty()
             } else {
@@ -114,10 +118,12 @@ fun ShoppingHistoryScreen(
                     contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
                     groups.forEach { group ->
-                        item(key = "day-${group.trips.first().id}") { DayHeader(group.day) }
-                        items(group.trips, key = { it.id }) { trip ->
-                            SwipeToDelete(onDelete = { onDelete(trip.id) }) {
-                                TripRow(trip = trip, onClick = { onOpenTrip(trip.id) })
+                        item(key = "day-${group.trips.first().id}", contentType = "day") {
+                            DayHeader(group.day, formats, Modifier.animateItem())
+                        }
+                        items(group.trips, key = { it.id }, contentType = { "trip" }) { trip ->
+                            SwipeToDelete(onDelete = { onDelete(trip.id) }, modifier = Modifier.animateItem()) {
+                                TripRow(trip = trip, formats = formats, onClick = { onOpenTrip(trip.id) })
                             }
                         }
                     }
@@ -140,10 +146,16 @@ fun ShoppingTripRoute(
 @Composable
 fun ShoppingTripScreen(trip: ShoppingTrip?, loaded: Boolean, onBack: () -> Unit) {
     val context = LocalContext.current
-    val title = trip?.let {
-        val date = Date(it.at)
-        "${DateFormat.getMediumDateFormat(context).format(date)}, ${DateFormat.getTimeFormat(context).format(date)}"
-    }.orEmpty()
+    val formats = rememberTripFormats()
+    val at = trip?.at
+    val title = remember(at, formats, context) {
+        if (at == null) {
+            ""
+        } else {
+            val date = Date(at)
+            "${DateFormat.getMediumDateFormat(context).format(date)}, ${formats.time.format(date)}"
+        }
+    }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = { BackTitle(title, onBack, "shopping_trip_back") },
@@ -158,12 +170,16 @@ fun ShoppingTripScreen(trip: ShoppingTrip?, loaded: Boolean, onBack: () -> Unit)
             }
             return@Scaffold
         }
-        val (added, bought) = trip.items.partition { it.addedToBar }
+        // Added to the bar first, then the rest, each A–Z.
+        val (added, bought) = remember(trip.items) {
+            val (inBar, rest) = trip.items.partition { it.addedToBar }
+            inBar.sortedBy { it.name.lowercase() } to rest.sortedBy { it.name.lowercase() }
+        }
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding).testTag("shopping_trip"),
             contentPadding = PaddingValues(bottom = 24.dp),
         ) {
-            item(key = "summary") {
+            item(key = "summary", contentType = "summary") {
                 Text(
                     text = tripSummary(trip),
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
@@ -172,14 +188,27 @@ fun ShoppingTripScreen(trip: ShoppingTrip?, loaded: Boolean, onBack: () -> Unit)
                 )
             }
             if (added.isNotEmpty()) {
-                item(key = "added") { SectionTitle(stringResource(R.string.history_added_to_bar)) }
-                items(added.sortedBy { it.name.lowercase() }, key = { "a-${it.drinkId}-${it.name}" }) { TripItemRow(it) }
+                item(key = "added", contentType = "title") { SectionTitle(stringResource(R.string.history_added_to_bar)) }
+                items(added, key = { "a-${it.drinkId}-${it.name}" }, contentType = { "item" }) { TripItemRow(it) }
             }
             if (bought.isNotEmpty()) {
-                item(key = "bought") { SectionTitle(stringResource(R.string.history_bought)) }
-                items(bought.sortedBy { it.name.lowercase() }, key = { "b-${it.drinkId}-${it.name}" }) { TripItemRow(it) }
+                item(key = "bought", contentType = "title") { SectionTitle(stringResource(R.string.history_bought)) }
+                items(bought, key = { "b-${it.drinkId}-${it.name}" }, contentType = { "item" }) { TripItemRow(it) }
             }
         }
+    }
+}
+
+/** The device's time and long date formats, fetched once for the screen rather than per row. */
+private class TripFormats(val time: java.text.DateFormat, val longDate: java.text.DateFormat)
+
+@Composable
+private fun rememberTripFormats(): TripFormats {
+    val context = LocalContext.current
+    // The configuration is a key so a locale change is picked up.
+    val configuration = LocalConfiguration.current
+    return remember(context, configuration) {
+        TripFormats(DateFormat.getTimeFormat(context), DateFormat.getLongDateFormat(context))
     }
 }
 
@@ -213,29 +242,29 @@ private fun BackTitle(title: String, onBack: () -> Unit, tag: String) {
 }
 
 @Composable
-private fun DayHeader(day: TripDay) {
-    val context = LocalContext.current
+private fun DayHeader(day: TripDay, formats: TripFormats, modifier: Modifier = Modifier) {
     val text = when (day) {
         TripDay.Today -> stringResource(R.string.history_today)
         TripDay.Yesterday -> stringResource(R.string.history_yesterday)
-        is TripDay.On -> DateFormat.getLongDateFormat(context).format(Date(day.startMillis))
+        is TripDay.On -> remember(day, formats) { formats.longDate.format(Date(day.startMillis)) }
     }
-    SectionTitle(text)
+    SectionTitle(text, modifier)
 }
 
 @Composable
-private fun SectionTitle(text: String) {
+private fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
-        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 6.dp),
+        modifier = modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 6.dp),
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
     )
 }
 
 @Composable
-private fun TripRow(trip: ShoppingTrip, onClick: () -> Unit) {
-    val context = LocalContext.current
+private fun TripRow(trip: ShoppingTrip, formats: TripFormats, onClick: () -> Unit) {
+    val time = remember(trip.at, formats) { formats.time.format(Date(trip.at)) }
+    val names = remember(trip.items) { trip.items.joinToString(", ") { it.name } }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -248,7 +277,7 @@ private fun TripRow(trip: ShoppingTrip, onClick: () -> Unit) {
         Icon(Icons.Outlined.ShoppingBag, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = DateFormat.getTimeFormat(context).format(Date(trip.at)),
+                text = time,
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -258,7 +287,7 @@ private fun TripRow(trip: ShoppingTrip, onClick: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = trip.items.joinToString(", ") { it.name },
+                text = names,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -288,20 +317,14 @@ private fun TripItemRow(item: ShoppingTripItem) {
                 Text(text = it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
         }
-        item.measure?.takeIf { it.isNotBlank() }?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodyMedium,
-                fontFamily = FontFamily.Monospace,
-                color = colors.onSurfaceVariant,
-            )
-        }
+        // The same chip the live list shows amounts in.
+        item.measure?.takeIf { it.isNotBlank() }?.let { MeasureChip(it) }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SwipeToDelete(onDelete: () -> Unit, content: @Composable () -> Unit) {
+private fun SwipeToDelete(onDelete: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val state = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
             if (value == SwipeToDismissBoxValue.EndToStart) {
@@ -314,6 +337,7 @@ private fun SwipeToDelete(onDelete: () -> Unit, content: @Composable () -> Unit)
     )
     SwipeToDismissBox(
         state = state,
+        modifier = modifier,
         enableDismissFromStartToEnd = false,
         backgroundContent = {
             Box(
@@ -338,33 +362,19 @@ private fun SwipeToDelete(onDelete: () -> Unit, content: @Composable () -> Unit)
 
 @Composable
 private fun HistoryEmpty() {
+    // Scrollable so pull-to-refresh still works with no trips.
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(32.dp)
             .testTag("shopping_history_empty"),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
-        Box(Modifier.padding(top = 96.dp))
-        Icon(
-            imageVector = Icons.Outlined.History,
-            contentDescription = null,
-            modifier = Modifier.size(64.dp),
-            tint = MaterialTheme.colorScheme.primary,
-        )
-        Text(
-            text = stringResource(R.string.history_empty_title),
-            modifier = Modifier.padding(top = 16.dp),
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-            text = stringResource(R.string.history_empty),
-            modifier = Modifier.padding(top = 8.dp),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
+        EmptyState(
+            icon = Icons.Outlined.History,
+            title = stringResource(R.string.history_empty_title),
+            body = stringResource(R.string.history_empty),
         )
     }
 }

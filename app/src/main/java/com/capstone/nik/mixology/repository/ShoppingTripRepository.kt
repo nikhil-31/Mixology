@@ -94,6 +94,7 @@ class NetworkShoppingTripRepository internal constructor(
     )
 
     private val lock = Mutex()
+    private val runs = SharedRun<Boolean>(scope)
 
     /**
      * Server ids of trips deleted here that the server still has, until the
@@ -104,16 +105,21 @@ class NetworkShoppingTripRepository internal constructor(
 
     init {
         scope.launch {
-            sessionStore.session.collect { session ->
-                if (session != null) {
-                    sync()
-                } else if (sessionStore.signedOut()) {
-                    // Signed out: this account's trips, sent or not, leave the device.
-                    // An expired session keeps them for when the same account signs back in.
-                    lock.withLock {
-                        dao.deleteAll()
-                        prefs.edit().remove(KEY_ACCOUNT).apply()
-                        forgetDeletes()
+            // Signing in (or starting signed in) brings the account's trips down; a renewed token doesn't.
+            sessionStore.account.collect { account ->
+                if (account != null) {
+                    // A sync the history screen has already started will do.
+                    sync(fresh = false)
+                } else {
+                    runs.forget()
+                    if (sessionStore.signedOut()) {
+                        // Signed out: this account's trips, sent or not, leave the device.
+                        // An expired session keeps them for when the same account signs back in.
+                        lock.withLock {
+                            dao.deleteAll()
+                            prefs.edit().remove(KEY_ACCOUNT).apply()
+                            forgetDeletes()
+                        }
                     }
                 }
             }
@@ -137,24 +143,29 @@ class NetworkShoppingTripRepository internal constructor(
         scope.launch { runCatchingNetwork { deleteRemote(remoteId) } }
     }
 
-    override suspend fun sync(): Boolean {
+    override suspend fun sync(): Boolean = sync(fresh = true)
+
+    /** With [fresh] false, a sync already on its way for this account is waited for instead of starting another. */
+    private suspend fun sync(fresh: Boolean): Boolean {
         val session = sessionStore.current() ?: return true
-        return lock.withLock {
-            runCatchingNetwork {
-                val account = account(session)
-                val claimed = prefs.getString(KEY_ACCOUNT, null)
-                // Another account's history must not show, or be sent up as this one's.
-                if (claimed != null && claimed != account) {
-                    dao.deleteAll()
-                    forgetDeletes()
+        return runs.run(session.accountState(), join = !fresh) {
+            lock.withLock {
+                runCatchingNetwork {
+                    val account = account(session)
+                    val claimed = prefs.getString(KEY_ACCOUNT, null)
+                    // Another account's history must not show, or be sent up as this one's.
+                    if (claimed != null && claimed != account) {
+                        dao.deleteAll()
+                        forgetDeletes()
+                    }
+                    prefs.edit().putString(KEY_ACCOUNT, account).apply()
+                    pushPending()
+                    synchronized(deleted) { deleted.toList() }.forEach { deleteRemote(it) }
+                    val response = service.trips()
+                    if (!response.isSuccessful) throw HttpException(response)
+                    val remote = response.body().orEmpty().filterNot { synchronized(deleted) { it.id in deleted } }
+                    dao.applyRemote(remote.map { it.toEntity() })
                 }
-                prefs.edit().putString(KEY_ACCOUNT, account).apply()
-                pushPending()
-                synchronized(deleted) { deleted.toList() }.forEach { deleteRemote(it) }
-                val response = service.trips()
-                if (!response.isSuccessful) throw HttpException(response)
-                val remote = response.body().orEmpty().filterNot { synchronized(deleted) { it.id in deleted } }
-                dao.applyRemote(remote.map { it.toEntity() })
             }
         }
     }

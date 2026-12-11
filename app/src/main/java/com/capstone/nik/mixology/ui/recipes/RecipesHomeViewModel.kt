@@ -76,7 +76,8 @@ class RecipesHomeViewModel @Inject constructor(
     /** The hero carousel is a bonus: a failed My Bar pull leaves the rest of the screen alone. */
     private suspend fun syncBar() {
         try {
-            drinks.syncBar()
+            // At a cold start the sign-in pull is usually still on its way; its answer will do.
+            drinks.syncBar(fresh = false)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {

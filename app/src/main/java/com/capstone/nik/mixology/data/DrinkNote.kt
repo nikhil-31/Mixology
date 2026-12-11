@@ -39,10 +39,19 @@ interface DrinkNoteDao {
         if (notes.isBlank()) delete(drinkId) else upsert(DrinkNoteEntity(drinkId, notes))
     }
 
-    /** Makes the table match [notes], the account's notes by drink id. */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(notes: List<DrinkNoteEntity>)
+
+    @Query("DELETE FROM drink_notes WHERE drinkId IN (:drinkIds)")
+    suspend fun deleteIn(drinkIds: List<String>)
+
+    /** Makes the table match [notes], the account's notes by drink id, touching only the rows that differ. */
     @Transaction
     suspend fun replaceAll(notes: Map<String, String>) {
-        clear()
-        notes.forEach { (drinkId, text) -> if (text.isNotBlank()) upsert(DrinkNoteEntity(drinkId, text)) }
+        val wanted = notes.filterValues { it.isNotBlank() }
+        val stored = getAll().associate { it.drinkId to it.notes }
+        (stored.keys - wanted.keys).chunked(MAX_BIND_VARS).forEach { deleteIn(it) }
+        val changed = wanted.filter { (drinkId, text) -> stored[drinkId] != text }
+        if (changed.isNotEmpty()) upsertAll(changed.map { (drinkId, text) -> DrinkNoteEntity(drinkId, text) })
     }
 }

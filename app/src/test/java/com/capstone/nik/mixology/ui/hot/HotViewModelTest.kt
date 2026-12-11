@@ -72,6 +72,25 @@ class HotViewModelTest {
     }
 
     @Test
+    fun load_asksForEachRowOnce() = runTest {
+        service.categories = catalog("Cocktail", "Shake")
+        service.drinkTypesByQuery = mapOf(
+            "Cocktail" to CocktailDbResponse(listOf(cocktailDrink("1", "Margarita"))),
+            "Shake" to CocktailDbResponse(listOf(cocktailDrink("2", "Milk Shake"))),
+        )
+        viewModel = createViewModel()
+        viewModel.state.test {
+            awaitItemUntil { state -> state.visibleCategories.any { it.filter.query == "Shake" } }
+            cancelAndIgnoreRemainingEvents()
+        }
+        // Cocktail is shown before the catalog arrives and is in it too; it isn't asked for again.
+        assertEquals(
+            listOf("Cocktail", DrinkFilter.ORDINARY_DRINK.query, "Shake"),
+            service.drinkTypeQueries.sorted(),
+        )
+    }
+
+    @Test
     fun load_fallsBackToPresetDrinkTypesWhenCatalogEmpty() = runTest {
         service.drinkTypesByQuery = mapOf(
             "Cocktail" to CocktailDbResponse(listOf(cocktailDrink("1", "Negroni"))),

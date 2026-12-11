@@ -93,6 +93,20 @@ class ShoppingListTest {
     }
 
     @Test
+    fun state_derivesTheListsItShows_openByAisleAndCheckedAtTheBottom() {
+        val state = ShoppingUiState(sections = sections(limeChecked = true, daiquiriChecked = true), terms = terms)
+        assertEquals(3, state.total)
+        assertEquals(2, state.checkedCount)
+        assertEquals(listOf("spirit"), state.byAisle.aisles.map { it.category })
+        assertEquals(listOf("lime juice"), state.byAisle.done.map { it.key })
+        assertEquals(listOf("1"), state.byDrink.open.map { it.drinkId })
+        assertEquals(listOf(3L, 2L), state.byDrink.done.map { it.item.id })
+        // Derived values don't count towards equality, and a copy works its own out.
+        assertEquals(state, state.copy())
+        assertEquals(0, state.copy(sections = sections()).checkedCount)
+    }
+
+    @Test
     fun ownedOpen_flagsUncheckedBarItems_notPantryOrChecked() {
         val list = listOf(
             ShoppingSection(

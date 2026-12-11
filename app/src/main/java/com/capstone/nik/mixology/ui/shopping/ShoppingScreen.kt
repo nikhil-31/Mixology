@@ -1,5 +1,7 @@
 package com.capstone.nik.mixology.ui.shopping
 
+import android.view.HapticFeedbackConstants
+import androidx.compose.ui.platform.LocalView
 import com.capstone.nik.mixology.ui.components.ScrollToTopOnReselect
 import androidx.compose.foundation.lazy.rememberLazyListState
 import android.content.ComponentName
@@ -859,6 +861,7 @@ private fun ShoppingRow(
         label = "shopping_row_name",
     )
     val showInBar = inBar && !checked
+    val tickView = LocalView.current
     Column {
         if (divider) {
             HorizontalDivider(
@@ -871,7 +874,15 @@ private fun ShoppingRow(
             modifier = Modifier
                 .fillMaxWidth()
                 // One focusable row for TalkBack, announced as a checkbox, instead of a row plus a box.
-                .toggleable(value = checked, role = Role.Checkbox, onValueChange = { onToggle() })
+                .toggleable(
+                    value = checked,
+                    role = Role.Checkbox,
+                    onValueChange = {
+                        // A tick in the hand as the item is crossed off or put back.
+                        tickView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onToggle()
+                    },
+                )
                 .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

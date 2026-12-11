@@ -13,6 +13,7 @@ import com.capstone.nik.mixology.ui.mvi.MviViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -57,8 +58,11 @@ class RecipesHomeViewModel @Inject constructor(
         viewModelScope.launch { syncBar() }
         viewModelScope.launch {
             try {
-                recipes.load()
-                drinks.syncSaved()
+                // Two separate requests; neither needs the other's answer.
+                coroutineScope {
+                    launch { recipes.load() }
+                    launch { drinks.syncSaved() }
+                }
                 setState { copy(loading = false, loaded = true) }
             } catch (error: CancellationException) {
                 throw error

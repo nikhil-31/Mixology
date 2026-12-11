@@ -169,7 +169,7 @@ fun DrinkGridScreen(
             }
         }
         else -> LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
+            columns = GridCells.Adaptive(minSize = 160.dp),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(GridGutter, GridGutter, GridGutter, 50.dp),
             horizontalArrangement = Arrangement.spacedBy(GridGutter),

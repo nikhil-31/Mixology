@@ -1,5 +1,6 @@
 package com.capstone.nik.mixology.ui.components
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Box
@@ -55,6 +56,8 @@ fun FavoriteButton(
     }
 
     fun handleClick() {
+        // A tick in the hand for both saving and unsaving; the confetti is only for saving.
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         if (!saved) {
             SaveConfetti.burstAt(view, origin.x, origin.y)
         }

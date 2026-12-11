@@ -148,7 +148,7 @@ private fun AdaMoreGrid(
         if (nearEnd && state.hasMore && !state.loading) onLoadMore()
     }
     LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
+        columns = GridCells.Adaptive(minSize = 160.dp),
         state = gridState,
         modifier = Modifier.fillMaxSize().testTag("ada_more_grid"),
         contentPadding = PaddingValues(6.dp, 6.dp, 6.dp, 50.dp),

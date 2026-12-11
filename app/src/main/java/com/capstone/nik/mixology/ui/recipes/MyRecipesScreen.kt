@@ -112,7 +112,7 @@ fun MyRecipesScreen(
                 }
             }
             state.recipes.isNotEmpty() -> LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
+                columns = GridCells.Adaptive(minSize = 160.dp),
                 modifier = Modifier.fillMaxSize().testTag("my_recipes_grid"),
                 contentPadding = PaddingValues(GridGutter, GridGutter, GridGutter, FabClearance),
                 horizontalArrangement = Arrangement.spacedBy(GridGutter),

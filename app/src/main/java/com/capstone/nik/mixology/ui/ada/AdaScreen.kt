@@ -854,7 +854,9 @@ private fun AdaMessageRow(
                                     SelectionContainer {
                                         Text(
                                             // Ada marks drink names in bold; what the user typed stays as typed.
-                                            text = if (fromUser) AnnotatedString(message.content) else boldMarkdown(message.content),
+                                            text = remember(message.content, fromUser) {
+                                                if (fromUser) AnnotatedString(message.content) else boldMarkdown(message.content)
+                                            },
                                             style = MaterialTheme.typography.bodyLarge,
                                         )
                                     }

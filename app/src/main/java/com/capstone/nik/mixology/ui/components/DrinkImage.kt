@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.painter.ColorPainter
@@ -26,12 +27,7 @@ fun DrinkImage(
     contentDescription: String? = stringResource(R.string.content_desc_drink_image),
 ) {
     AsyncImage(
-        model = ImageRequest.Builder(LocalContext.current)
-            .data(Drink.resolveThumbUrl(url))
-            .error(errorRes)
-            .fallback(errorRes)
-            .crossfade(true)
-            .build(),
+        model = rememberImageRequest(Drink.resolveThumbUrl(url), errorRes),
         contentDescription = contentDescription,
         contentScale = contentScale,
         placeholder = ColorPainter(MaterialTheme.colorScheme.surfaceVariant),
@@ -47,12 +43,7 @@ fun CircularDrinkImage(
     contentDescription: String? = stringResource(R.string.content_desc_drink_image),
 ) {
     AsyncImage(
-        model = ImageRequest.Builder(LocalContext.current)
-            .data(Drink.resolveThumbUrl(url))
-            .error(errorRes)
-            .fallback(errorRes)
-            .crossfade(true)
-            .build(),
+        model = rememberImageRequest(Drink.resolveThumbUrl(url), errorRes),
         contentDescription = contentDescription,
         contentScale = ContentScale.Crop,
         modifier = Modifier
@@ -68,14 +59,23 @@ fun IngredientImage(
     contentDescription: String? = stringResource(R.string.content_desc_ingredients_image),
 ) {
     AsyncImage(
-        model = ImageRequest.Builder(LocalContext.current)
-            .data(url)
-            .error(R.drawable.error_ingredient_image)
-            .fallback(R.drawable.error_ingredient_image)
-            .crossfade(true)
-            .build(),
+        model = rememberImageRequest(url, R.drawable.error_ingredient_image),
         contentDescription = contentDescription,
         contentScale = ContentScale.Fit,
         modifier = Modifier.size(size),
     )
+}
+
+/** Built once per photo, not on every recomposition of the row or card showing it. */
+@Composable
+private fun rememberImageRequest(data: String?, errorRes: Int): ImageRequest {
+    val context = LocalContext.current
+    return remember(context, data, errorRes) {
+        ImageRequest.Builder(context)
+            .data(data)
+            .error(errorRes)
+            .fallback(errorRes)
+            .crossfade(true)
+            .build()
+    }
 }

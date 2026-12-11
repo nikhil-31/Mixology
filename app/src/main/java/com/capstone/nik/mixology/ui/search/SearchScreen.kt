@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.LocalBar
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -48,6 +49,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -227,8 +229,15 @@ fun SearchScreen(
                 onToggleListView = onToggleListView,
             )
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                if (state.loading && (state.results.isNotEmpty() || state.myRecipes.isNotEmpty())) {
+                    // The last results stay on screen under a thin bar while the next ones load.
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).zIndex(1f).testTag("search_refreshing"),
+                    )
+                }
                 when {
-                    state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    state.loading && state.results.isEmpty() && state.myRecipes.isEmpty() ->
+                        CircularProgressIndicator(Modifier.align(Alignment.Center))
                     state.errorRes != null -> EmptyState(
                         icon = Icons.Outlined.CloudOff,
                         title = stringResource(state.errorRes),

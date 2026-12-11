@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -68,6 +70,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -175,6 +178,8 @@ fun RecipeEditorScreen(
                         if (state.editing) R.string.recipe_editor_edit_title else R.string.recipe_editor_new_title,
                     ),
                     style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 if (state.saving) {
@@ -317,18 +322,27 @@ fun RecipeEditorScreen(
                 )
 
                 FieldLabel(stringResource(R.string.recipe_ingredients))
-                form.ingredients.forEachIndexed { index, row ->
-                    IngredientEditorRow(
-                        row = row,
-                        ingredientError = errors.ingredients[row.key]
-                            .message(R.string.recipe_error_ingredient_missing),
-                        measureError = errors.measures[row.key].message(),
-                        canMoveUp = index > 0,
-                        canMoveDown = index < form.ingredients.lastIndex,
-                        onIntent = onIntent,
-                        ingredientFocus = focus.requester(RecipeField.Ingredient(row.key)),
-                        measureFocus = focus.requester(RecipeField.Measure(row.key)),
-                    )
+                // Keyed rows keep their fields' state when one is added, removed or moved, and
+                // the list grows and shrinks instead of jumping.
+                Column(
+                    modifier = Modifier.fillMaxWidth().animateContentSize(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    form.ingredients.forEachIndexed { index, row ->
+                        key(row.key) {
+                            IngredientEditorRow(
+                                row = row,
+                                ingredientError = errors.ingredients[row.key]
+                                    .message(R.string.recipe_error_ingredient_missing),
+                                measureError = errors.measures[row.key].message(),
+                                canMoveUp = index > 0,
+                                canMoveDown = index < form.ingredients.lastIndex,
+                                onIntent = onIntent,
+                                ingredientFocus = focus.requester(RecipeField.Ingredient(row.key)),
+                                measureFocus = focus.requester(RecipeField.Measure(row.key)),
+                            )
+                        }
+                    }
                 }
                 if (state.canAddIngredient) {
                     TextButton(
@@ -535,18 +549,17 @@ private fun IngredientEditorRow(
             supportingText = measureError?.let { { Text(it) } },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
         )
+        // Two full-size touch targets, so the pair stands taller than the fields beside it.
         Column {
             IconButton(
                 onClick = { onIntent(RecipeEditorIntent.MoveIngredient(row.key, up = true)) },
                 enabled = canMoveUp,
-                modifier = Modifier.size(32.dp),
             ) {
                 Icon(Icons.Outlined.KeyboardArrowUp, contentDescription = stringResource(R.string.recipe_move_up))
             }
             IconButton(
                 onClick = { onIntent(RecipeEditorIntent.MoveIngredient(row.key, up = false)) },
                 enabled = canMoveDown,
-                modifier = Modifier.size(32.dp),
             ) {
                 Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = stringResource(R.string.recipe_move_down))
             }

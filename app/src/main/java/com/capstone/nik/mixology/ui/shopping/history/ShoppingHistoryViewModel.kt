@@ -36,7 +36,8 @@ fun groupTripsByDay(trips: List<ShoppingTrip>, nowMillis: Long): List<TripDayGro
     }
 }
 
-private fun startOfDay(millis: Long): Long = Calendar.getInstance().apply {
+/** Local midnight of the day [millis] falls in. */
+internal fun startOfDay(millis: Long): Long = Calendar.getInstance().apply {
     timeInMillis = millis
     set(Calendar.HOUR_OF_DAY, 0)
     set(Calendar.MINUTE, 0)

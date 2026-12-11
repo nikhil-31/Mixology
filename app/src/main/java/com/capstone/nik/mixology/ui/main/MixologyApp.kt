@@ -1,14 +1,16 @@
 package com.capstone.nik.mixology.ui.main
 
-import android.content.Intent
-import android.net.Uri
+import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
@@ -33,6 +35,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
@@ -54,6 +57,7 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,9 +66,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -251,12 +259,11 @@ fun MixologyApp(
         onPendingImportConsumed()
     }
 
-    val showSearch = !overlay &&
-        destination !is DrawerDestination.Settings &&
+    // Not tied to the overlay: the header keeps its buttons while it animates out over one.
+    val showSearch = destination !is DrawerDestination.Settings &&
         destination !is DrawerDestination.Shopping &&
         destination !is DrawerDestination.Ada
-    val showUp = !overlay &&
-        !destination.isBottomNavTab() &&
+    val showUp = !destination.isBottomNavTab() &&
         destination !is DrawerDestination.Settings
     val settingsSelected = destination is DrawerDestination.Settings ||
         destination is DrawerDestination.Catalog ||
@@ -279,8 +286,16 @@ fun MixologyApp(
     // The toolbar scrolls off with the page and comes back at the top. Ada's chat keeps it.
     val header = remember { CollapsingHeaderState() }
     // Overlays (details, search, the editor) have no toolbar for their scrolling to move.
-    header.enabled = !overlay && destination !is DrawerDestination.Ada
-    LaunchedEffect(destination, overlay) { header.expand() }
+    val headerEnabled = !overlay && destination !is DrawerDestination.Ada
+    SideEffect { header.enabled = headerEnabled }
+    // Not on the way into an overlay: a toolbar that had scrolled off would flash back to leave.
+    LaunchedEffect(destination, overlay) { if (!overlay) header.expand() }
+
+    val adShown = online && canRequestAds && adsEligible && !BuildConfig.DEBUG
+    // With nothing in the bottom bar the Scaffold pads the content by the system bar instead,
+    // so that is the height the bar's animation rests at. The ad keeps the slot filled.
+    val systemBarBottom = WindowInsets.systemBars.getBottom(LocalDensity.current)
+    val bottomBarRestPx = if (adShown) 0 else systemBarBottom
 
     val shoppingLeft by bottomBarViewModel.shoppingLeft.collectAsStateWithLifecycle()
     val onTabSelected: (DrawerDestination) -> Unit = { viewModel.onIntent(MainIntent.SelectDestination(it)) }
@@ -304,7 +319,7 @@ fun MixologyApp(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
             Column {
-                if (online && canRequestAds && adsEligible && !BuildConfig.DEBUG) {
+                if (adShown) {
                     BannerAd(
                         details = navBackStackEntry?.destination?.route?.startsWith("details") == true,
                         enabled = true,
@@ -312,8 +327,17 @@ fun MixologyApp(
                 }
                 AnimatedVisibility(
                     visible = !overlay && !useRail,
-                    enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-                    exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+                    // From the top edge, so the bar slides off the bottom of the screen.
+                    enter = expandVertically(
+                        animationSpec = tween(CHROME_MS),
+                        expandFrom = Alignment.Top,
+                        initialHeight = { bottomBarRestPx },
+                    ) + fadeIn(tween(CHROME_MS)),
+                    exit = shrinkVertically(
+                        animationSpec = tween(CHROME_MS),
+                        shrinkTowards = Alignment.Top,
+                        targetHeight = { bottomBarRestPx },
+                    ) + fadeOut(tween(CHROME_MS)),
                 ) {
                     MixologyBottomBar(
                         currentDestination = destination,
@@ -352,7 +376,11 @@ fun MixologyApp(
                     .weight(1f)
                     .fillMaxHeight(),
             ) {
-                if (!overlay) {
+                AnimatedVisibility(
+                    visible = !overlay,
+                    enter = expandVertically(tween(CHROME_MS)) + fadeIn(tween(CHROME_MS)),
+                    exit = shrinkVertically(tween(CHROME_MS)) + fadeOut(tween(CHROME_MS)),
+                ) {
                     ScreenHeader(
                         modifier = Modifier.collapsingHeader(header),
                         title = title,
@@ -384,14 +412,28 @@ fun MixologyApp(
                         },
                     )
                 }
-                ConnectionBanner(
-                    error = connectionError,
-                    onRetry = networkMonitor::retry,
-                )
-                AnimatedTrialEndingBanner(
-                    daysLeft = trialDaysLeft.takeIf { !overlay && destination is DrawerDestination.RecipesHome },
-                    onSubscribe = onSubscribe,
-                )
+                val bannerError = connectionError
+                // Each banner keeps what it last said while it closes.
+                val lastBannerError = rememberLastNonNull(bannerError)
+                AnimatedVisibility(
+                    visible = bannerError != null,
+                    enter = expandVertically(tween(CHROME_MS)) + fadeIn(tween(CHROME_MS)),
+                    exit = shrinkVertically(tween(CHROME_MS)) + fadeOut(tween(CHROME_MS)),
+                ) {
+                    lastBannerError?.let { error ->
+                        OfflineBanner(error = error, onRetry = networkMonitor::retry)
+                    }
+                }
+                val lastTrialDays = rememberLastNonNull(trialDaysLeft)
+                AnimatedVisibility(
+                    visible = trialDaysLeft != null && !overlay && destination is DrawerDestination.RecipesHome,
+                    enter = expandVertically(tween(CHROME_MS)) + fadeIn(tween(CHROME_MS)),
+                    exit = shrinkVertically(tween(CHROME_MS)) + fadeOut(tween(CHROME_MS)),
+                ) {
+                    lastTrialDays?.let { days ->
+                        TrialEndingBanner(daysLeft = days, onSubscribe = onSubscribe)
+                    }
+                }
                 CompositionLocalProvider(LocalCollapsingHeader provides header) {
                     Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         NavHost(
@@ -399,6 +441,33 @@ fun MixologyApp(
                             startDestination = RECIPES_HOME_ROUTE,
                             // Only the tab's own content moves the toolbar, not the two-pane details beside it.
                             modifier = Modifier.weight(1f).nestedScroll(header.connection),
+                            // The library's own fade takes 700 ms, on every tab tap and every push.
+                            // Tabs and the pages under the toolbar fade; full-screen overlays
+                            // (search, details, the editor) also slide in, and back out on Back.
+                            enterTransition = {
+                                if (isOverlayRoute(targetState.destination.route)) {
+                                    slideIntoContainer(
+                                        towards = AnimatedContentTransitionScope.SlideDirection.Start,
+                                        animationSpec = tween(OVERLAY_SLIDE_MS),
+                                        initialOffset = { it / OVERLAY_SLIDE_FRACTION },
+                                    ) + fadeIn(tween(OVERLAY_SLIDE_MS))
+                                } else {
+                                    fadeIn(tween(SCREEN_FADE_MS))
+                                }
+                            },
+                            exitTransition = { fadeOut(tween(SCREEN_FADE_MS)) },
+                            popEnterTransition = { fadeIn(tween(SCREEN_FADE_MS)) },
+                            popExitTransition = {
+                                if (isOverlayRoute(initialState.destination.route)) {
+                                    slideOutOfContainer(
+                                        towards = AnimatedContentTransitionScope.SlideDirection.End,
+                                        animationSpec = tween(OVERLAY_SLIDE_MS),
+                                        targetOffset = { it / OVERLAY_SLIDE_FRACTION },
+                                    ) + fadeOut(tween(OVERLAY_SLIDE_MS))
+                                } else {
+                                    fadeOut(tween(SCREEN_FADE_MS))
+                                }
+                            },
                         ) {
                             composable(
                                 route = GRID_ROUTE,
@@ -766,41 +835,6 @@ private fun StatusBarScrim() {
     )
 }
 
-/** Holds on to the last non-null value, so an exit animation still has something to show. */
-@Composable
-private fun <T : Any> rememberLastNonNull(value: T?): T? {
-    val last = remember { arrayOfNulls<Any>(1) }
-    if (value != null) last[0] = value
-    @Suppress("UNCHECKED_CAST")
-    return value ?: last[0] as T?
-}
-
-/** [OfflineBanner] sliding in and out as the connection drops and comes back. */
-@Composable
-internal fun ConnectionBanner(error: ConnectionError?, onRetry: () -> Unit) {
-    val shown = rememberLastNonNull(error)
-    AnimatedVisibility(
-        visible = error != null,
-        enter = expandVertically() + fadeIn(),
-        exit = shrinkVertically() + fadeOut(),
-    ) {
-        if (shown != null) OfflineBanner(error = shown, onRetry = onRetry)
-    }
-}
-
-/** [TrialEndingBanner] when [daysLeft] is set, animated in and out. */
-@Composable
-internal fun AnimatedTrialEndingBanner(daysLeft: Int?, onSubscribe: () -> Unit) {
-    val shown = rememberLastNonNull(daysLeft)
-    AnimatedVisibility(
-        visible = daysLeft != null,
-        enter = expandVertically() + fadeIn(),
-        exit = shrinkVertically() + fadeOut(),
-    ) {
-        if (shown != null) TrialEndingBanner(daysLeft = shown, onSubscribe = onSubscribe)
-    }
-}
-
 @Composable
 internal fun ScreenHeader(
     title: String,
@@ -835,9 +869,13 @@ internal fun ScreenHeader(
             modifier = Modifier
                 .weight(1f)
                 .padding(start = if (showUp) 0.dp else 12.dp)
+                .semantics { heading() }
                 .testTag("screen_title"),
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onBackground,
+            // A long greeting is cut short rather than growing the header.
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         if (showSearch) {
             IconButton(onClick = onSearch) {
@@ -928,3 +966,24 @@ internal fun OfflineBanner(error: ConnectionError, onRetry: () -> Unit) {
         }
     }
 }
+
+/** The last value of [value] that wasn't null, for content that is still animating out. */
+@Composable
+private fun <T : Any> rememberLastNonNull(value: T?): T? {
+    val last = remember { arrayOfNulls<Any>(1) }
+    if (value != null) last[0] = value
+    @Suppress("UNCHECKED_CAST")
+    return last[0] as T?
+}
+
+/** How long one screen takes to fade into the next. */
+private const val SCREEN_FADE_MS = 200
+
+/** How long an overlay takes to slide in over a tab, or back out. */
+private const val OVERLAY_SLIDE_MS = 220
+
+/** An overlay travels this fraction of the width (one over it) while it fades. */
+private const val OVERLAY_SLIDE_FRACTION = 10
+
+/** How long the toolbar, the bottom bar and the banners take to open or close. */
+private const val CHROME_MS = 180

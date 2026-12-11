@@ -2,6 +2,8 @@ package com.capstone.nik.mixology.ui.details
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +73,9 @@ import com.capstone.nik.mixology.ui.components.rememberDrinkHeroViewportHeight
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import com.capstone.nik.mixology.ui.components.EmptyState
 import com.capstone.nik.mixology.ui.components.DrinkImage
 import com.capstone.nik.mixology.ui.components.DrinkRecipeBody
 import com.capstone.nik.mixology.ui.components.RecipeSectionTitle
@@ -251,6 +257,15 @@ fun DrinkDetailsContent(
                     )
                 }
                 if (drink.hasRecipe) {
+                    // The two slots capture only values that seldom change, and read the note through
+                    // state, so typing in the note recomposes its field and not the recipe.
+                    val onShoppingList = state.onShoppingList
+                    val video = drink.video
+                    val sourceUrl = drink.sourceUrl?.takeIf { state.isUserRecipe }
+                    val source = drink.source
+                    val rating = state.rating
+                    val notes = rememberUpdatedState(drink.notes)
+                    val unsavedNote = rememberUpdatedState(state.unsavedNote)
                     DrinkRecipeBody(
                         name = drink.name,
                         alcoholic = drink.alcoholic,
@@ -265,28 +280,28 @@ fun DrinkDetailsContent(
                         inBar = state.inBar,
                         actions = {
                             DrinkActions(
-                                onShoppingList = state.onShoppingList,
-                                video = drink.video,
+                                onShoppingList = onShoppingList,
+                                video = video,
                                 onAddToShoppingList = onAddToShoppingList,
                                 onRemoveFromShoppingList = onRemoveFromShoppingList,
                                 onOpenVideo = onOpenVideo,
                             )
                         },
                         extraBottomContent = {
-                            drink.sourceUrl?.takeIf { state.isUserRecipe }?.let { url ->
+                            if (sourceUrl != null) {
                                 SourceLink(
-                                    sourceUrl = url,
-                                    source = drink.source,
+                                    sourceUrl = sourceUrl,
+                                    source = source,
                                     modifier = Modifier.padding(horizontal = 12.dp),
                                 )
                             }
-                            state.rating?.let { rating ->
+                            if (rating != null) {
                                 DrinkRatingSection(rating = rating, onRate = onRate)
                             }
                             // Every drink and recipe has a note, saved or not.
                             DrinkNotesSection(
-                                notes = drink.notes,
-                                unsaved = state.unsavedNote,
+                                notes = { notes.value },
+                                unsaved = { unsavedNote.value },
                                 onNotesChanged = onNotesChanged,
                                 onSave = onSaveNotes,
                             )
@@ -343,24 +358,28 @@ private fun DrinkActions(
         FilledTonalButton(
             onClick = if (onShoppingList) onRemoveFromShoppingList else onAddToShoppingList,
         ) {
-            Icon(
-                imageVector = if (onShoppingList) {
-                    Icons.Outlined.RemoveShoppingCart
-                } else {
-                    Icons.Outlined.ShoppingCart
-                },
-                contentDescription = null,
-                modifier = Modifier.padding(end = 8.dp).size(18.dp),
-            )
-            Text(
-                stringResource(
-                    if (onShoppingList) {
-                        R.string.shopping_remove_ingredients
-                    } else {
-                        R.string.shopping_add_ingredients
-                    },
-                ),
-            )
+            AnimatedContent(targetState = onShoppingList, label = "shoppingListAction") { listed ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = if (listed) {
+                            Icons.Outlined.RemoveShoppingCart
+                        } else {
+                            Icons.Outlined.ShoppingCart
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.padding(end = 8.dp).size(18.dp),
+                    )
+                    Text(
+                        stringResource(
+                            if (listed) {
+                                R.string.shopping_remove_ingredients
+                            } else {
+                                R.string.shopping_add_ingredients
+                            },
+                        ),
+                    )
+                }
+            }
         }
         if (!video.isNullOrBlank()) {
             OutlinedButton(onClick = { onOpenVideo(video) }) {
@@ -378,29 +397,18 @@ private fun DrinkActions(
 /** Shown in place of the recipe when it couldn't be fetched and nothing is cached. */
 @Composable
 private fun RecipeLoadFailed(onRetry: () -> Unit) {
-    Column(
+    EmptyState(
+        icon = Icons.Outlined.CloudOff,
+        title = stringResource(R.string.detail_load_failed),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 24.dp)
             .testTag("detail_load_failed"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.CloudOff,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(40.dp),
-        )
-        Text(
-            text = stringResource(R.string.detail_load_failed),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(top = 12.dp, bottom = 16.dp),
-        )
-        FilledTonalButton(onClick = onRetry) {
-            Text(stringResource(R.string.action_retry))
-        }
-    }
+        action = {
+            FilledTonalButton(onClick = onRetry) {
+                Text(stringResource(R.string.action_retry))
+            }
+        },
+    )
 }
 
 /** Everyone's average plus five stars for the user's own 1–5 rating. */
@@ -441,9 +449,10 @@ private fun DrinkRatingSection(rating: DrinkRating, onRate: (Int) -> Unit) {
                 val filled = (rating.mine ?: 0) >= stars
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .clickable(role = Role.Button) { onRate(stars) }
+                        .semantics { selected = filled }
                         .testTag("detail_rate_$stars"),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -462,15 +471,24 @@ private fun DrinkRatingSection(rating: DrinkRating, onRate: (Int) -> Unit) {
 /**
  * The note on this drink. While it's being edited the field scrolls above the
  * keyboard and a Save button shows; Save sends the note and closes the keyboard.
+ * [notes] and [unsaved] are read here, so a keystroke recomposes this section alone.
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun DrinkNotesSection(
-    notes: String,
-    unsaved: Boolean,
+    notes: () -> String,
+    unsaved: () -> Boolean,
     onNotesChanged: (String) -> Unit,
     onSave: () -> Unit,
 ) {
+    // The field shows its own copy of the text, which follows the saved note when that changes elsewhere.
+    val savedNotes = notes()
+    var text by remember { mutableStateOf(savedNotes) }
+    LaunchedEffect(savedNotes) {
+        if (text != savedNotes) {
+            text = savedNotes
+        }
+    }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val bringIntoView = remember { BringIntoViewRequester() }
@@ -486,8 +504,11 @@ private fun DrinkNotesSection(
     Column(modifier = Modifier.bringIntoViewRequester(bringIntoView)) {
         RecipeSectionTitle(stringResource(R.string.detail_notes))
         OutlinedTextField(
-            value = notes,
-            onValueChange = onNotesChanged,
+            value = text,
+            onValueChange = { value ->
+                text = value
+                onNotesChanged(value)
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
@@ -497,7 +518,10 @@ private fun DrinkNotesSection(
             shape = RoundedCornerShape(12.dp),
             minLines = 2,
         )
-        if (focused || unsaved) {
+        AnimatedVisibility(
+            visible = focused || unsaved(),
+            modifier = Modifier.align(Alignment.End),
+        ) {
             Button(
                 onClick = {
                     onSave()
@@ -505,7 +529,6 @@ private fun DrinkNotesSection(
                     keyboard?.hide()
                 },
                 modifier = Modifier
-                    .align(Alignment.End)
                     .padding(horizontal = 20.dp, vertical = 8.dp)
                     .testTag("detail_notes_save"),
             ) {

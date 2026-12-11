@@ -23,7 +23,10 @@ data class CheckedShoppingRow(
  */
 fun splitChecked(sections: List<ShoppingSection>): Pair<List<ShoppingSection>, List<CheckedShoppingRow>> {
     val open = sections
-        .map { section -> section.copy(items = section.items.filterNot { it.checked }) }
+        // A section with nothing checked is kept as it is rather than copied.
+        .map { section ->
+            if (section.items.none { it.checked }) section else section.copy(items = section.items.filterNot { it.checked })
+        }
         .filter { it.items.isNotEmpty() }
     val checked = sections
         .flatMap { section ->
@@ -31,6 +34,14 @@ fun splitChecked(sections: List<ShoppingSection>): Pair<List<ShoppingSection>, L
         }
         .sortedWith(compareBy<CheckedShoppingRow> { normalizeIngredient(it.item.name) }.thenBy { it.drinkName.orEmpty() })
     return open to checked
+}
+
+/** [splitChecked] as the By drink list shows it. */
+data class DrinkSplit(val open: List<ShoppingSection>, val done: List<CheckedShoppingRow>)
+
+fun splitByDrink(sections: List<ShoppingSection>): DrinkSplit {
+    val (open, done) = splitChecked(sections)
+    return DrinkSplit(open, done)
 }
 
 /** One ingredient to buy, merged across every drink on the list that needs it. */
@@ -41,12 +52,13 @@ data class CombinedShoppingItem(
     /** The recipe measure, only when a single drink needs it. */
     val measure: String,
 ) {
-    val key: String get() = normalizeIngredient(name)
-    val checked: Boolean get() = items.all { it.checked }
+    // Worked out once: sorting and the list's item keys read these over and over.
+    val key: String = normalizeIngredient(name)
+    val checked: Boolean = items.all { it.checked }
 }
 
-internal fun normalizeIngredient(name: String): String =
-    name.trim().lowercase().replace(Regex("\\s+"), " ")
+/** The same normalising My Bar matches on: trimmed, lowercase, single spaces. */
+internal fun normalizeIngredient(name: String): String = BarMatcher.normalize(name)
 
 /** Merges same-named items (ignoring case and spacing), alphabetical with unchecked rows first. */
 fun combineByIngredient(sections: List<ShoppingSection>): List<CombinedShoppingItem> {
@@ -122,6 +134,14 @@ fun groupByAisle(rows: List<CombinedShoppingItem>, terms: Map<String, String>): 
     return BarCategory.all.mapNotNull { category ->
         grouped[category]?.let { AisleGroup(category, it.sortedBy { row -> row.key }) }
     }
+}
+
+/** The By ingredient list: [aisles] still to buy from, and the checked rows A–Z for the bottom card. */
+data class AisleSplit(val aisles: List<AisleGroup>, val done: List<CombinedShoppingItem>)
+
+fun splitByAisle(combined: List<CombinedShoppingItem>, terms: Map<String, String>): AisleSplit {
+    val (open, done) = combined.partition { !it.checked }
+    return AisleSplit(groupByAisle(open, terms), done.sortedBy { it.key })
 }
 
 /**

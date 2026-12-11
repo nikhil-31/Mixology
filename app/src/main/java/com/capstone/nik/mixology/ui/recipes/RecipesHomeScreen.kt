@@ -45,7 +45,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -60,12 +59,17 @@ import com.capstone.nik.mixology.data.Drink
 import com.capstone.nik.mixology.ui.components.DrinkImage
 import com.capstone.nik.mixology.ui.components.EmptyState
 import com.capstone.nik.mixology.ui.components.LocalCollapsingHeader
-import com.capstone.nik.mixology.ui.components.SectionCardsSkeleton
 import com.capstone.nik.mixology.ui.components.collapsingHeaderScroll
 import com.capstone.nik.mixology.ui.mvi.CollectMviEffects
 import java.util.Locale
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import com.capstone.nik.mixology.ui.components.SkeletonBlock
+import com.capstone.nik.mixology.ui.components.skeletonPulse
 import androidx.compose.ui.semantics.clearAndSetSemantics
 
 @Composable
@@ -102,7 +106,7 @@ fun RecipesHomeScreen(
         modifier = Modifier.fillMaxSize().testTag("recipes_home"),
     ) {
         when {
-            state.isEmpty && (state.loading || !state.loaded) -> SectionCardsSkeleton(
+            state.isEmpty && (state.loading || !state.loaded) -> RecipesHomeSkeleton(
                 modifier = Modifier.testTag("recipes_home_loading"),
             )
             state.isEmpty && state.error != null -> EmptyState(
@@ -145,6 +149,9 @@ private fun RecipesHomeContent(
 ) {
     val slides = remember(state.bar) { heroSlides(state.bar) }
     val featured = remember(state.mine, state.saved) { featuredDrink(state.mine + state.saved) }
+    // Cut once per list, so a section card skips when its rows haven't changed.
+    val mineRows = remember(state.mine) { state.mine.take(RECIPES_HOME_ROW_LIMIT) }
+    val savedRows = remember(state.saved) { state.saved.take(RECIPES_HOME_ROW_LIMIT) }
     val listState = rememberLazyListState()
     ScrollToTopOnReselect(listState)
     LazyColumn(
@@ -179,12 +186,12 @@ private fun RecipesHomeContent(
             }
         }
         if (slides.isNotEmpty()) {
-            item(key = "hero", contentType = "hero_carousel") {
+            item(key = "hero", contentType = "carousel") {
                 RecipeHeroCarousel(slides = slides, onOpen = { onIntent(RecipesHomeIntent.OpenDrink(it)) })
             }
         } else {
             featured?.let { drink ->
-                item(key = "hero", contentType = "hero_card") {
+                item(key = "hero", contentType = "hero") {
                     RecipeHeroCard(drink = drink, onClick = { onIntent(RecipesHomeIntent.OpenDrink(drink)) })
                 }
             }
@@ -192,7 +199,7 @@ private fun RecipesHomeContent(
         item(key = "mine", contentType = "section") {
             RecipeSectionCard(
                 title = stringResource(R.string.my_recipes_title),
-                drinks = state.mine.take(RECIPES_HOME_ROW_LIMIT),
+                drinks = mineRows,
                 onSeeAll = if (state.mine.isEmpty()) null else ({ onIntent(RecipesHomeIntent.SeeAllRecipes) }),
                 onOpen = { onIntent(RecipesHomeIntent.OpenDrink(it)) },
                 testTag = "recipes_home_mine",
@@ -217,7 +224,7 @@ private fun RecipesHomeContent(
             item(key = "saved", contentType = "section") {
                 RecipeSectionCard(
                     title = stringResource(R.string.nav_bottom_saved),
-                    drinks = state.saved.take(RECIPES_HOME_ROW_LIMIT),
+                    drinks = savedRows,
                     onSeeAll = { onIntent(RecipesHomeIntent.SeeAllSaved) },
                     onOpen = { onIntent(RecipesHomeIntent.OpenDrink(it)) },
                     testTag = "recipes_home_saved",
@@ -230,23 +237,20 @@ private fun RecipesHomeContent(
 @Composable
 private fun RecipeHeroCarousel(slides: List<HeroSlide>, onOpen: (Drink) -> Unit) {
     val pagerState = rememberPagerState(pageCount = { slides.size })
+    val reserveMissing = remember(slides) {
+        slides.any { it is HeroSlide.Almost && missingSummary(it.missing).isNotEmpty() }
+    }
+    val reserveSummary = remember(slides) { slides.any { ingredientSummary(it.drink).isNotEmpty() } }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         // The pager sizes each page on its own, so slides with a missing line would make the
-        // carousel jump. Invisible copies of every slide, with a 4:3 photo space and one line
-        // each of name, missing and ingredients, set the box to the tallest one; each real
-        // card fills its page, and its photo takes whatever the text doesn't use.
+        // carousel jump. One undrawn stand-in, with a 4:3 photo space and every line any slide
+        // shows, sets the box to the tallest card; each real card fills its page, and its
+        // photo takes whatever the text doesn't use.
         Box(modifier = Modifier.fillMaxWidth()) {
-            slides.forEach { slide ->
-                HeroSlideCard(
-                    slide = slide,
-                    onOpen = {},
-                    showImage = false,
-                    modifier = Modifier.alpha(0f).clearAndSetSemantics {},
-                )
-            }
+            HeroCardSizer(reserveMissing = reserveMissing, reserveSummary = reserveSummary)
             HorizontalPager(
                 state = pagerState,
                 pageSpacing = 12.dp,
@@ -288,7 +292,6 @@ private fun HeroSlideCard(
     slide: HeroSlide,
     onOpen: (Drink) -> Unit,
     modifier: Modifier = Modifier,
-    showImage: Boolean = true,
     fillHeight: Boolean = false,
 ) {
     when (slide) {
@@ -297,19 +300,20 @@ private fun HeroSlideCard(
             onClick = { onOpen(slide.drink) },
             badge = stringResource(R.string.recipes_home_hero_can_make),
             modifier = modifier,
-            showImage = showImage,
             fillHeight = fillHeight,
         )
-        is HeroSlide.Almost -> RecipeHeroCard(
-            drink = slide.drink,
-            onClick = { onOpen(slide.drink) },
-            badge = stringResource(R.string.recipes_home_hero_almost),
-            missing = missingSummary(slide.missing).takeIf { it.isNotEmpty() }
-                ?.let { stringResource(R.string.recipes_home_hero_missing, it) },
-            modifier = modifier,
-            showImage = showImage,
-            fillHeight = fillHeight,
-        )
+        is HeroSlide.Almost -> {
+            val missing = remember(slide.missing) { missingSummary(slide.missing) }
+            RecipeHeroCard(
+                drink = slide.drink,
+                onClick = { onOpen(slide.drink) },
+                badge = stringResource(R.string.recipes_home_hero_almost),
+                missing = missing.takeIf { it.isNotEmpty() }
+                    ?.let { stringResource(R.string.recipes_home_hero_missing, it) },
+                modifier = modifier,
+                fillHeight = fillHeight,
+            )
+        }
     }
 }
 
@@ -320,8 +324,6 @@ private fun RecipeHeroCard(
     badge: String? = null,
     missing: String? = null,
     modifier: Modifier = Modifier.testTag("recipes_home_hero"),
-    /** Off for the invisible copies that only size the carousel. */
-    showImage: Boolean = true,
     /** In the carousel: fill the page's height, giving the photo whatever the text doesn't use. */
     fillHeight: Boolean = false,
 ) {
@@ -329,12 +331,14 @@ private fun RecipeHeroCard(
     // A bar slide shows CAN MAKE or ALMOST, plus YOUR RECIPE when it's one of the user's own;
     // otherwise YOUR RECIPE or the drink's category.
     val yours = if (drink.isUserRecipe) stringResource(R.string.recipes_home_tag_yours) else null
-    val tags = when {
-        badge != null -> listOfNotNull(badge, yours)
-        yours != null -> listOf(yours)
-        else -> listOfNotNull(drink.category?.trim()?.takeIf { it.isNotEmpty() })
+    val tags = remember(badge, yours, drink.category) {
+        when {
+            badge != null -> listOfNotNull(badge, yours)
+            yours != null -> listOf(yours)
+            else -> listOfNotNull(drink.category?.trim()?.takeIf { it.isNotEmpty() })
+        }
     }
-    val summary = ingredientSummary(drink)
+    val summary = remember(drink) { ingredientSummary(drink) }
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(24.dp),
@@ -347,9 +351,7 @@ private fun RecipeHeroCard(
                     .fillMaxWidth()
                     .then(if (fillHeight) Modifier.weight(1f) else Modifier.aspectRatio(4f / 3f)),
             ) {
-                if (showImage) {
-                    DrinkImage(url = drink.thumbUrl, modifier = Modifier.fillMaxSize())
-                }
+                DrinkImage(url = drink.thumbUrl, modifier = Modifier.fillMaxSize())
                 if (meta.isNotEmpty()) {
                     Text(
                         text = meta,
@@ -363,54 +365,114 @@ private fun RecipeHeroCard(
                     )
                 }
             }
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            HeroCardText(tags = tags, name = drink.name, missing = missing, summary = summary)
+        }
+    }
+}
+
+/** A hero card's text: its tags, then one line each for the name, what's missing and the ingredients. */
+@Composable
+private fun HeroCardText(tags: List<String>, name: String, missing: String?, summary: String) {
+    Column(
+        modifier = Modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (tags.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                tags.forEach { tag ->
+                    Text(
+                        text = tag.uppercase(Locale.getDefault()),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+            }
+        }
+        Text(
+            text = name,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (missing != null) {
+            Text(
+                text = missing,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.error,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (summary.isNotEmpty()) {
+            Text(
+                text = "$summary.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Takes the room of the tallest carousel card without drawing: a 4:3 photo space over the same
+ * text block the cards use, so it follows the font scale. Every carousel card has a tag.
+ */
+@Composable
+private fun HeroCardSizer(reserveMissing: Boolean, reserveSummary: Boolean) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawWithContent {}
+            .clearAndSetSemantics {},
+    ) {
+        Spacer(Modifier.fillMaxWidth().aspectRatio(4f / 3f))
+        HeroCardText(
+            tags = HeroSizerTags,
+            name = " ",
+            missing = if (reserveMissing) " " else null,
+            summary = if (reserveSummary) " " else "",
+        )
+    }
+}
+
+private val HeroSizerTags = listOf(" ")
+
+/** Stands in for the loaded page while it loads: the hero card, then a card of recipe rows. */
+@Composable
+private fun RecipesHomeSkeleton(modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .clearAndSetSemantics { progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate }
+            .skeletonPulse()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        SkeletonBlock(
+            modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f),
+            shape = RoundedCornerShape(24.dp),
+        )
+        SkeletonBlock(Modifier.size(140.dp, 20.dp), RoundedCornerShape(8.dp))
+        repeat(RECIPES_HOME_ROW_LIMIT) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (tags.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        tags.forEach { tag ->
-                            Text(
-                                text = tag.uppercase(Locale.getDefault()),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.8.sp,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                        }
-                    }
-                }
-                // One line each for the name, what's missing and the ingredients.
-                Text(
-                    text = drink.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (missing != null) {
-                    Text(
-                        text = missing,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (summary.isNotEmpty()) {
-                    Text(
-                        text = "$summary.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                SkeletonBlock(Modifier.size(52.dp), RoundedCornerShape(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SkeletonBlock(Modifier.size(160.dp, 16.dp), RoundedCornerShape(8.dp))
+                    SkeletonBlock(Modifier.size(96.dp, 12.dp), RoundedCornerShape(8.dp))
                 }
             }
         }
@@ -497,12 +559,16 @@ private fun RecipeRow(drink: Drink, onClick: () -> Unit) {
 /** "4 ingredients · Highball glass", leaving out whatever the drink doesn't have. */
 @Composable
 private fun drinkMeta(drink: Drink): String {
-    val count = drink.ingredients.size
-    val parts = buildList {
-        if (count > 0) add(pluralStringResource(R.plurals.recipes_home_ingredients, count, count))
-        drink.glass?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+    val resources = LocalContext.current.resources
+    // Built again when the drink or the configuration (and so the language) changes.
+    val configuration = LocalConfiguration.current
+    return remember(drink, resources, configuration) {
+        val count = drink.ingredients.size
+        buildList {
+            if (count > 0) add(resources.getQuantityString(R.plurals.recipes_home_ingredients, count, count))
+            drink.glass?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+        }.joinToString(" · ")
     }
-    return parts.joinToString(" · ")
 }
 
 @Composable

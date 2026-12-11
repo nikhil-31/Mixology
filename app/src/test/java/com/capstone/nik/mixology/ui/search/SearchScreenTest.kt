@@ -69,8 +69,7 @@ class SearchScreenTest {
         }
 
         composeRule.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertExists()
-        composeRule.onNodeWithTag("search_loading").assertExists()
-        composeRule.onNodeWithTag("search_progress").assertDoesNotExist()
+        composeRule.onNodeWithTag("search_refreshing").assertDoesNotExist()
     }
 
     @Test
@@ -93,8 +92,7 @@ class SearchScreenTest {
         }
 
         composeRule.onNodeWithText("Mojito").assertIsDisplayed()
-        composeRule.onNodeWithTag("search_progress").assertIsDisplayed()
-        composeRule.onNodeWithTag("search_loading").assertDoesNotExist()
+        composeRule.onNodeWithTag("search_refreshing").assertIsDisplayed()
     }
 
     @Test

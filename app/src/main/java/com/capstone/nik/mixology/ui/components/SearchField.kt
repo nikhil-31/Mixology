@@ -15,14 +15,15 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.capstone.nik.mixology.R
 
 /**
- * The app's rounded search field. With [onSearch] the magnifier becomes a Search button and the
- * keyboard shows a Search key, both calling it; without, typing is the whole search.
+ * The app's rounded search field. With [onSearch] the magnifier becomes a Search button, and
+ * it and the keyboard's Search key call it; without, typing is the whole search.
  */
 @Composable
 fun SearchField(
@@ -32,11 +33,20 @@ fun SearchField(
     placeholder: String = stringResource(R.string.action_search),
     onSearch: (() -> Unit)? = null,
 ) {
+    val focusManager = LocalFocusManager.current
     TextField(
         value = value,
         onValueChange = onValueChange,
         modifier = modifier,
         singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        // Without [onSearch] results update as you type, so the search key only has to get out of the way.
+        keyboardActions = KeyboardActions(
+            onSearch = {
+                onSearch?.invoke()
+                focusManager.clearFocus()
+            },
+        ),
         placeholder = { Text(placeholder) },
         leadingIcon = if (onSearch == null) {
             { Icon(Icons.Filled.Search, contentDescription = null) }
@@ -47,8 +57,6 @@ fun SearchField(
                 }
             }
         },
-        keyboardOptions = if (onSearch == null) KeyboardOptions.Default else KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { onSearch?.invoke() }),
         trailingIcon = if (value.isEmpty()) {
             null
         } else {

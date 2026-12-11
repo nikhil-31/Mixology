@@ -131,11 +131,12 @@ class BarViewModel @Inject constructor(
                 }
             }
         }
-        refreshCatalog()
+        // Opening the tab can share a sync that is already on its way; a retry asks again.
+        refreshCatalog(freshSync = false)
     }
 
-    private fun refreshCatalog() {
-        viewModelScope.launch { repository.syncBar() }
+    private fun refreshCatalog(freshSync: Boolean = true) {
+        viewModelScope.launch { repository.syncBar(fresh = freshSync) }
         viewModelScope.launch { repository.refreshBarTerms() }
         viewModelScope.launch {
             try {

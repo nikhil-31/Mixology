@@ -41,6 +41,9 @@ import com.capstone.nik.mixology.di.WidgetEntryPoint
 import com.capstone.nik.mixology.ui.DrinkIntents
 import com.capstone.nik.mixology.ui.putDrinkExtra
 import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 class MixologyWidget : GlanceAppWidget() {
 
@@ -51,8 +54,13 @@ class MixologyWidget : GlanceAppWidget() {
         )
         val signedIn = entryPoint.sessionStore().current() != null
         val drinks = if (signedIn) entryPoint.drinkRepository().getSavedSync() else emptyList()
-        val thumbs = drinks.associate { drink ->
-            drink.id to loadThumb(context, drink.thumbUrl.orEmpty())
+        // Together, not one after another; rows past the first few keep the placeholder
+        // rather than hold the update (and its bitmaps) up for drinks far down the list.
+        val thumbs = coroutineScope {
+            drinks.take(MAX_THUMBS)
+                .map { drink -> async { drink.id to loadThumb(context, drink.thumbUrl.orEmpty()) } }
+                .awaitAll()
+                .toMap()
         }
         provideContent {
             GlanceTheme {
@@ -75,6 +83,9 @@ class MixologyWidget : GlanceAppWidget() {
 
     companion object {
         private const val THUMB_SIZE = 128
+
+        /** How many rows, from the top, get their photo. */
+        private const val MAX_THUMBS = 20
     }
 }
 

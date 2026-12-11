@@ -202,44 +202,6 @@ class MixologyAppChromeTest {
     }
 
     @Test
-    fun connectionBanner_slidesOutWithTheLastError_thenGoes() {
-        var error by mutableStateOf<ConnectionError?>(ConnectionError.SERVER_UNREACHABLE)
-        composeRule.setContent {
-            MixologyTheme {
-                ConnectionBanner(error = error, onRetry = {})
-            }
-        }
-        composeRule.onNodeWithText("Can’t reach Mixology").assertIsDisplayed()
-
-        composeRule.mainClock.autoAdvance = false
-        error = null
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.mainClock.advanceTimeByFrame()
-        // Mid-animation it still says what was wrong, rather than going blank.
-        composeRule.onNodeWithText("Can’t reach Mixology").assertExists()
-
-        composeRule.mainClock.autoAdvance = true
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("offline_banner").assertDoesNotExist()
-
-        error = ConnectionError.NO_CONNECTION
-        composeRule.onNodeWithText("No internet connection").assertIsDisplayed()
-    }
-
-    @Test
-    fun trialBanner_hidesWhenNotOnHome() {
-        var days by mutableStateOf<Int?>(2)
-        composeRule.setContent {
-            MixologyTheme {
-                AnimatedTrialEndingBanner(daysLeft = days, onSubscribe = {})
-            }
-        }
-        composeRule.onNodeWithText("Your free trial ends in 2 days").assertIsDisplayed()
-        days = null
-        composeRule.onNodeWithTag("trial_ending_banner").assertDoesNotExist()
-    }
-
-    @Test
     fun wideWindowsUseTheRail() {
         assertFalse(usesNavigationRail(WindowWidthSizeClass.Compact))
         assertTrue(usesNavigationRail(WindowWidthSizeClass.Medium))

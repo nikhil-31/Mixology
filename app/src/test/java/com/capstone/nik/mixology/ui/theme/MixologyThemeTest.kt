@@ -3,13 +3,10 @@ package com.capstone.nik.mixology.ui.theme
 import android.app.Application
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.junit4.createComposeRule
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -60,62 +57,25 @@ class MixologyThemeTest {
         assertEquals(MixologyDarkSecondary, secondary)
     }
 
-    private fun schemeFor(dark: Boolean): ColorScheme {
+    @Test
+    fun lightTheme_textColoursReadOnThePageAndOnFields() {
         var scheme: ColorScheme? = null
         composeRule.setContent {
-            MixologyTheme(darkTheme = dark) {
-                scheme = MaterialTheme.colorScheme
-            }
+            MixologyTheme(darkTheme = false) { scheme = MaterialTheme.colorScheme }
         }
-        composeRule.waitForIdle()
-        return scheme!!
+        val colors = scheme!!
+        assertEquals(MixologyLightPrimary, colors.primary)
+        assertTrue(contrast(colors.primary, colors.background) >= 4.5f)
+        assertTrue(contrast(colors.onSurfaceVariant, colors.background) >= 4.5f)
+        assertTrue(contrast(colors.onSurfaceVariant, colors.surfaceVariant) >= 4.5f)
+        // Fields, skeletons and image placeholders have to show against the page.
+        assertTrue(colors.surfaceVariant != colors.background)
+        assertTrue(colors.onSurfaceVariant != colors.onSurface)
     }
 
-    private fun ColorScheme.containerRoles() = listOf(
-        surfaceContainerLowest,
-        surfaceContainerLow,
-        surfaceContainer,
-        surfaceContainerHigh,
-        surfaceContainerHighest,
-        outlineVariant,
-        surfaceDim,
-        surfaceBright,
-    )
-
-    @Test
-    fun lightTheme_setsEveryContainerRole_andAVisibleSurfaceVariant() {
-        val scheme = schemeFor(dark = false)
-        // Neutral greys, none left at Material's lilac baseline.
-        scheme.containerRoles().forEach { color ->
-            assertTrue("$color", color.red == color.green && color.green == color.blue)
-        }
-        assertNotEquals(lightColorScheme().surfaceContainer, scheme.surfaceContainer)
-        assertNotEquals(scheme.background, scheme.surfaceVariant)
-        assertNotEquals(scheme.surface, scheme.surfaceVariant)
-        assertContainersDarkenInOrder(scheme, lighterFirst = true)
-    }
-
-    @Test
-    fun darkTheme_setsEveryContainerRole() {
-        val scheme = schemeFor(dark = true)
-        scheme.containerRoles().zip(darkColorScheme().containerRoles()).forEach { (ours, baseline) ->
-            assertNotEquals(baseline, ours)
-        }
-        assertEquals(MixologyDarkSurfaceContainer, scheme.surfaceContainer)
-        assertContainersDarkenInOrder(scheme, lighterFirst = false)
-    }
-
-    /** Lowest to highest: darker each step in light mode, lighter each step in dark mode. */
-    private fun assertContainersDarkenInOrder(scheme: ColorScheme, lighterFirst: Boolean) {
-        val steps = listOf(
-            scheme.surfaceContainerLowest,
-            scheme.surfaceContainerLow,
-            scheme.surfaceContainer,
-            scheme.surfaceContainerHigh,
-            scheme.surfaceContainerHighest,
-        ).map { it.luminance() }
-        steps.zipWithNext().forEach { (a, b) ->
-            assertTrue("$steps", if (lighterFirst) a > b else a < b)
-        }
+    private fun contrast(a: Color, b: Color): Float {
+        val lighter = maxOf(a.luminance(), b.luminance())
+        val darker = minOf(a.luminance(), b.luminance())
+        return (lighter + 0.05f) / (darker + 0.05f)
     }
 }

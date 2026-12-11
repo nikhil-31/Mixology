@@ -22,7 +22,10 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.selection.toggleable
 import com.capstone.nik.mixology.ui.components.ScrollToTopOnReselect
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -77,7 +80,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -110,6 +112,7 @@ import com.capstone.nik.mixology.R
 import com.capstone.nik.mixology.data.Drink
 import com.capstone.nik.mixology.repository.BarUnlock
 import com.capstone.nik.mixology.ui.components.DrinkListItem
+import com.capstone.nik.mixology.ui.components.DrinkListSkeleton
 import com.capstone.nik.mixology.ui.components.ConnectionErrorState
 import com.capstone.nik.mixology.ui.components.EmptyState
 import com.capstone.nik.mixology.ui.components.IngredientImage
@@ -117,6 +120,7 @@ import com.capstone.nik.mixology.ui.components.LocalCollapsingHeader
 import com.capstone.nik.mixology.ui.components.SearchField
 import com.capstone.nik.mixology.ui.components.SectionHeader
 import com.capstone.nik.mixology.ui.components.collapsingHeaderScroll
+import com.capstone.nik.mixology.ui.components.skeletonPulse
 import com.capstone.nik.mixology.ui.model.ingredientImageUrl
 import com.capstone.nik.mixology.ui.mvi.CollectMviEffects
 import kotlinx.coroutines.launch
@@ -312,38 +316,57 @@ private fun BarHome(
 ) {
     var showAllChips by rememberSaveable { mutableStateOf(false) }
     var showAllMakeable by rememberSaveable { mutableStateOf(false) }
-    Box(modifier = Modifier.fillMaxSize()) {
+    // The pull wraps every state, so an empty bar (one stocked on another device, say) can be refreshed too.
+    PullToRefreshBox(
+        isRefreshing = state.refreshing,
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize(),
+    ) {
         when {
             state.loading && state.bar.isEmpty() && state.makeable.isEmpty() ->
-                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-            state.bar.isEmpty() -> EmptyState(
-                icon = Icons.Outlined.LocalBar,
-                title = stringResource(R.string.bar_empty_title),
-                body = stringResource(R.string.bar_empty),
-                modifier = Modifier.align(Alignment.Center),
-                action = {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        AddIngredientsButton(onOpenPicker, Modifier.testTag("bar_add"))
-                        TextButton(onClick = onAddFromPhoto, modifier = Modifier.testTag("bar_empty_photo")) {
-                            Icon(
-                                imageVector = Icons.Outlined.AddAPhoto,
-                                contentDescription = null,
-                                modifier = Modifier.padding(end = 8.dp).size(18.dp),
-                            )
-                            Text(stringResource(R.string.bar_add_photo))
-                        }
-                    }
-                },
-            )
-            else -> PullToRefreshBox(
-                isRefreshing = state.refreshing,
-                onRefresh = onRefresh,
-                modifier = Modifier.fillMaxSize(),
+                DrinkListSkeleton(modifier = Modifier.align(Alignment.TopCenter))
+            // Scrollable, though it fits, so the pull gesture has something to hold on to.
+            state.bar.isEmpty() -> Column(
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                EmptyState(
+                    icon = Icons.Outlined.LocalBar,
+                    title = stringResource(R.string.bar_empty_title),
+                    body = stringResource(R.string.bar_empty),
+                    action = {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            AddIngredientsButton(onOpenPicker, Modifier.testTag("bar_add"))
+                            TextButton(onClick = onAddFromPhoto, modifier = Modifier.testTag("bar_empty_photo")) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AddAPhoto,
+                                    contentDescription = null,
+                                    modifier = Modifier.padding(end = 8.dp).size(18.dp),
+                                )
+                                Text(stringResource(R.string.bar_add_photo))
+                            }
+                        }
+                    },
+                )
+            }
+            else -> {
                 val listState = rememberLazyListState()
                 ScrollToTopOnReselect(listState)
                 val withSwaps = remember(state.almost) { state.withSwaps }
                 val needsShopping = remember(state.almost) { state.needsShopping }
+                // One shelf of everything until the server or the catalog says which shelf each is on.
+                val chipGroups = remember(state.barGroups, state.bar) {
+                    state.barGroups.ifEmpty { listOf(BarGroup(BarCategory.OTHER, state.bar)) }
+                }
+                val makeableCollapsible = state.makeable.size > BAR_COLLAPSED_DRINK_COUNT
+                val shownMakeable = remember(state.makeable, showAllMakeable) {
+                    if (state.makeable.size > BAR_COLLAPSED_DRINK_COUNT && !showAllMakeable) {
+                        state.makeable.take(BAR_COLLAPSED_DRINK_COUNT)
+                    } else {
+                        state.makeable
+                    }
+                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -352,7 +375,7 @@ private fun BarHome(
                         .testTag("bar_list"),
                     contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
-                    item(key = "bar-header") {
+                    item(key = "bar-header", contentType = "header") {
                         SectionHeader(
                             title = stringResource(R.string.bar_your_bar),
                             supporting = barSummary(state),
@@ -372,26 +395,26 @@ private fun BarHome(
                             },
                         )
                     }
-                    item(key = "bar-chips") {
+                    item(key = "bar-chips", contentType = "chips") {
                         BarChips(
-                            groups = state.barGroups.ifEmpty { listOf(BarGroup(BarCategory.OTHER, state.bar)) },
+                            groups = chipGroups,
                             expanded = showAllChips,
                             onToggleExpanded = { showAllChips = !showAllChips },
                             onRemove = onRemoveIngredient,
                         )
                     }
-                    item(key = "bar-actions") {
+                    item(key = "bar-actions", contentType = "actions") {
                         BarActions(onAskAda = onAskAda, onAddFromPhoto = onAddFromPhoto)
                     }
                     val unlocks = state.unlocks
                     if (unlocks.isNotEmpty()) {
-                        item(key = "bar-unlocks-header") {
+                        item(key = "bar-unlocks-header", contentType = "header") {
                             SectionHeader(
                                 title = stringResource(R.string.bar_buy_next_title),
                                 supporting = stringResource(R.string.bar_buy_next_info),
                             )
                         }
-                        item(key = "bar-unlocks") {
+                        item(key = "bar-unlocks", contentType = "rail") {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -416,7 +439,7 @@ private fun BarHome(
                     val recommendationsError = state.recommendationsError
                     if (state.recommendationsFailed && recommendationsError != null) {
                         // The drinks couldn't be asked for: say so, rather than "nothing to make".
-                        item(key = "bar-recommendations-error") {
+                        item(key = "bar-recommendations-error", contentType = "empty") {
                             Box(modifier = Modifier.fillMaxWidth().testTag("bar_recommendations_error")) {
                                 ConnectionErrorState(
                                     error = recommendationsError,
@@ -427,7 +450,7 @@ private fun BarHome(
                         }
                     }
                     if (state.noMatches) {
-                        item(key = "bar-no-matches") {
+                        item(key = "bar-no-matches", contentType = "empty") {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -447,34 +470,27 @@ private fun BarHome(
                         }
                     }
                     if (state.makeable.isNotEmpty()) {
-                        item(key = "makeable-header") {
+                        item(key = "makeable-header", contentType = "header") {
                             SectionHeader(
                                 title = stringResource(R.string.bar_you_can_make),
                                 supporting = stringResource(R.string.bar_you_can_make_info),
                             )
                         }
-                        val collapsible = state.makeable.size > BAR_COLLAPSED_DRINK_COUNT
-                        val shown = if (collapsible && !showAllMakeable) {
-                            state.makeable.take(BAR_COLLAPSED_DRINK_COUNT)
-                        } else {
-                            state.makeable
+                        items(shownMakeable, key = { "makeable-${it.id}" }, contentType = { "drink" }) { drink ->
+                            DrinkListItem(
+                                drink = drink,
+                                modifier = Modifier.animateItem(),
+                                subtitle = if (drink.isUserRecipe) {
+                                    stringResource(R.string.recipes_home_tag_yours)
+                                } else {
+                                    null
+                                },
+                                onDrinkClick = onDrinkClick,
+                                onToggleSaved = onToggleSaved,
+                            )
                         }
-                        items(shown, key = { "makeable-${it.id}" }) { drink ->
-                            Box(Modifier.animateItem()) {
-                                DrinkListItem(
-                                    drink = drink,
-                                    subtitle = if (drink.isUserRecipe) {
-                                        stringResource(R.string.recipes_home_tag_yours)
-                                    } else {
-                                        null
-                                    },
-                                    onDrinkClick = onDrinkClick,
-                                    onToggleSaved = onToggleSaved,
-                                )
-                            }
-                        }
-                        if (collapsible) {
-                            item(key = "makeable-see-all") {
+                        if (makeableCollapsible) {
+                            item(key = "makeable-see-all", contentType = "more") {
                                 TextButton(
                                     onClick = { showAllMakeable = !showAllMakeable },
                                     modifier = Modifier
@@ -493,63 +509,61 @@ private fun BarHome(
                         }
                     }
                     if (withSwaps.isNotEmpty()) {
-                        item(key = "swaps-header") {
+                        item(key = "swaps-header", contentType = "header") {
                             SectionHeader(
                                 title = stringResource(R.string.bar_with_swap),
                                 supporting = stringResource(R.string.bar_with_swap_info),
                             )
                         }
-                        items(withSwaps, key = { "swap-${it.drink.id}" }) { almost ->
-                            Box(Modifier.animateItem()) {
-                                DrinkListItem(
-                                    drink = almost.drink,
-                                    onDrinkClick = onDrinkClick,
-                                    onToggleSaved = onToggleSaved,
-                                    footer = {
-                                        BarSwapLines(almost, Modifier.testTag("bar_swap_${almost.drink.id}"))
-                                    },
-                                )
-                            }
+                        items(withSwaps, key = { "swap-${it.drink.id}" }, contentType = { "drink" }) { almost ->
+                            DrinkListItem(
+                                drink = almost.drink,
+                                modifier = Modifier.animateItem(),
+                                onDrinkClick = onDrinkClick,
+                                onToggleSaved = onToggleSaved,
+                                footer = {
+                                    BarSwapLines(almost, Modifier.testTag("bar_swap_${almost.drink.id}"))
+                                },
+                            )
                         }
                     }
                     if (needsShopping.isNotEmpty()) {
-                        item(key = "almost-header") {
+                        item(key = "almost-header", contentType = "header") {
                             SectionHeader(
                                 title = stringResource(R.string.bar_almost),
                                 supporting = stringResource(R.string.bar_almost_info),
                             )
                         }
-                        items(needsShopping, key = { "almost-${it.drink.id}" }) { almost ->
-                            Box(Modifier.animateItem()) {
-                                DrinkListItem(
-                                    drink = almost.drink,
-                                    subtitle = if (almost.missing.isNotEmpty()) {
-                                        stringResource(R.string.bar_needs, almost.missing.joinToString())
-                                    } else {
-                                        null
-                                    },
-                                    onDrinkClick = onDrinkClick,
-                                    onToggleSaved = onToggleSaved,
-                                    footer = if (almost.missing.isNotEmpty()) {
-                                        {
-                                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                if (almost.substitutes.isNotEmpty()) BarSwapLines(almost)
-                                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                    almost.missing.forEach { name ->
-                                                        BarAddChip(
-                                                            name = name,
-                                                            onAdd = { onChooseAdd(BarAddChoice(name, drink = almost.drink)) },
-                                                            modifier = Modifier.testTag("bar_almost_add_${almost.drink.id}_$name"),
-                                                        )
-                                                    }
+                        items(needsShopping, key = { "almost-${it.drink.id}" }, contentType = { "drink" }) { almost ->
+                            DrinkListItem(
+                                drink = almost.drink,
+                                modifier = Modifier.animateItem(),
+                                subtitle = if (almost.missing.isNotEmpty()) {
+                                    stringResource(R.string.bar_needs, almost.missing.joinToString())
+                                } else {
+                                    null
+                                },
+                                onDrinkClick = onDrinkClick,
+                                onToggleSaved = onToggleSaved,
+                                footer = if (almost.missing.isNotEmpty()) {
+                                    {
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            if (almost.substitutes.isNotEmpty()) BarSwapLines(almost)
+                                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                almost.missing.forEach { name ->
+                                                    BarAddChip(
+                                                        name = name,
+                                                        onAdd = { onChooseAdd(BarAddChoice(name, drink = almost.drink)) },
+                                                        modifier = Modifier.testTag("bar_almost_add_${almost.drink.id}_$name"),
+                                                    )
                                                 }
                                             }
                                         }
-                                    } else {
-                                        null
-                                    },
-                                )
-                            }
+                                    }
+                                } else {
+                                    null
+                                },
+                            )
                         }
                     }
                 }
@@ -581,18 +595,22 @@ private fun BarChips(
     onToggleExpanded: () -> Unit,
     onRemove: (String) -> Unit,
 ) {
-    val total = groups.sumOf { it.names.size }
+    val total = remember(groups) { groups.sumOf { it.names.size } }
     val collapsible = total > BAR_COLLAPSED_CHIP_COUNT
-    var room = if (collapsible && !expanded) BAR_COLLAPSED_CHIP_COUNT else total
-    val shown = groups.mapNotNull { group ->
-        val names = group.names.take(room)
-        room -= names.size
-        if (names.isEmpty()) null else group.copy(names = names)
+    val shown = remember(groups, expanded) {
+        var room = if (total > BAR_COLLAPSED_CHIP_COUNT && !expanded) BAR_COLLAPSED_CHIP_COUNT else total
+        groups.mapNotNull { group ->
+            val names = group.names.take(room)
+            room -= names.size
+            if (names.isEmpty()) null else group.copy(names = names)
+        }
     }
     val labelled = groups.size > 1
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            // "Show all" and a removed chip grow and shrink the bar instead of jumping.
+            .animateContentSize()
             .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -648,7 +666,8 @@ private fun BarChip(name: String, onRemove: () -> Unit) {
     ) {
         // At least as tall as the remove button's 48 dp touch area, and taller for large text.
         Row(
-            modifier = Modifier.heightIn(min = 48.dp).padding(start = 8.dp),
+            // A minimum, so a large font grows the chip instead of clipping the name.
+            modifier = Modifier.heightIn(min = 40.dp).padding(start = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IngredientImage(
@@ -818,8 +837,9 @@ private fun BarAddChip(name: String, onAdd: () -> Unit, modifier: Modifier = Mod
             )
         },
         shape = RoundedCornerShape(16.dp),
-        // No fixed height, so the chip grows with large text instead of cutting its label off.
-        modifier = modifier.semantics { contentDescription = label },
+        modifier = modifier
+            .heightIn(min = 32.dp)
+            .semantics { contentDescription = label },
     )
 }
 
@@ -993,7 +1013,7 @@ private fun BarPicker(
                     )
                 // Still loading: placeholder rows, not a "nothing found" message.
                 state.catalogTerms.isEmpty() && state.query.isBlank() ->
-                    Column(modifier = Modifier.testTag("bar_picker_loading")) {
+                    Column(modifier = Modifier.testTag("bar_picker_loading").skeletonPulse()) {
                         repeat(10) { BarTermSkeleton() }
                     }
                 terms.isEmpty -> EmptyState(
@@ -1003,27 +1023,27 @@ private fun BarPicker(
                 )
                 else -> LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
                     terms.custom?.let { name ->
-                        item(key = "custom") {
+                        item(key = "custom", contentType = "custom") {
                             Column(Modifier.animateItem()) {
                                 BarCustomRow(name = name, onAdd = { onToggleIngredient(name) })
                                 BarTermDivider()
                             }
                         }
                     }
-                    items(terms.results, key = { "result-${it.name}" }) { term ->
+                    items(terms.results, key = { "result-${it.name}" }, contentType = { "term" }) { term ->
                         Column(Modifier.animateItem()) {
                             BarTermRow(term = term.name, selected = state.inBar(term.name), onToggle = onToggleIngredient)
                             BarTermDivider()
                         }
                     }
                     if (terms.selected.isNotEmpty()) {
-                        item(key = "header-in-bar") {
+                        item(key = "header-in-bar", contentType = "header") {
                             BarPickerHeader(
                                 stringResource(R.string.bar_picker_in_bar, terms.selected.size),
                                 Modifier.animateItem(),
                             )
                         }
-                        items(terms.selected, key = { "in-bar-${it.name}" }) { term ->
+                        items(terms.selected, key = { "in-bar-${it.name}" }, contentType = { "term" }) { term ->
                             Column(Modifier.animateItem()) {
                                 BarTermRow(term = term.name, selected = true, onToggle = onToggleIngredient)
                                 BarTermDivider()
@@ -1031,10 +1051,10 @@ private fun BarPicker(
                         }
                     }
                     if (terms.popular.isNotEmpty()) {
-                        item(key = "header-popular") {
+                        item(key = "header-popular", contentType = "header") {
                             BarPickerHeader(stringResource(R.string.bar_picker_popular), Modifier.animateItem())
                         }
-                        items(terms.popular, key = { "popular-${it.name}" }) { term ->
+                        items(terms.popular, key = { "popular-${it.name}" }, contentType = { "term" }) { term ->
                             Column(Modifier.animateItem()) {
                                 BarTermRow(
                                     term = term.name,
@@ -1051,14 +1071,14 @@ private fun BarPicker(
                         val title = section.category
                         // The plain list needs its heading only to set it apart from "In your bar".
                         if (title != null || terms.selected.isNotEmpty()) {
-                            item(key = "header-${title ?: "all"}") {
+                            item(key = "header-${title ?: "all"}", contentType = "header") {
                                 BarPickerHeader(
                                     stringResource(title?.let(::barCategoryLabel) ?: R.string.bar_picker_all),
                                     Modifier.animateItem(),
                                 )
                             }
                         }
-                        items(section.terms, key = { "term-${it.name}" }) { term ->
+                        items(section.terms, key = { "term-${it.name}" }, contentType = { "term" }) { term ->
                             Column(Modifier.animateItem()) {
                                 BarTermRow(
                                     term = term.name,
@@ -1120,7 +1140,9 @@ private fun BarPickerHeader(text: String, modifier: Modifier = Modifier) {
         text = text,
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp),
+        modifier = modifier
+            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp)
+            .semantics { heading() },
     )
 }
 

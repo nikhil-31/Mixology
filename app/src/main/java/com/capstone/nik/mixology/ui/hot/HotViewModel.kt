@@ -29,10 +29,14 @@ class HotViewModel @Inject constructor(
 
     private var observeJob: Job? = null
 
+    /** Names of the filters whose drinks are on their way, so the same row isn't asked for twice at once. */
+    private val fetching = mutableSetOf<String>()
+
     init {
         onIntent(HotIntent.Load)
         viewModelScope.launch {
-            networkMonitor.retries.collect { refreshRemote() }
+            // Retry, or the server answering again: every row is asked for anew.
+            networkMonitor.retries.collect { refreshRemote(refetch = true) }
         }
     }
 
@@ -57,7 +61,8 @@ class HotViewModel @Inject constructor(
                 val categoryRows = repository.observeCatalog(FilterKind.DRINK_TYPE)
                     .map { terms -> filtersForCatalog(terms) }
                     .flatMapLatest { filters ->
-                        fetchFilters(filters)
+                        // The rows the catalog adds; the ones already here or on their way are left alone.
+                        fetchFilters(filters, refetch = false)
                         combine(
                             filters.map { filter ->
                                 repository.observeDrinks(filter).map { drinks ->
@@ -81,23 +86,27 @@ class HotViewModel @Inject constructor(
                 }
             }
         }
-        refreshRemote()
+        refreshRemote(refetch = false)
     }
 
+    /** A pull to refresh: the catalog and every row are asked for anew, under the pull's indicator. */
     private fun refresh() {
         if (currentState.refreshing) return
         setState { copy(refreshing = true) }
         viewModelScope.launch {
             try {
-                refreshRemote(force = true).joinAll()
+                refreshRemote(refetch = true, force = true).joinAll()
             } finally {
                 setState { copy(refreshing = false) }
             }
         }
     }
 
-    /** [force]: a pull to refresh, which asks for the catalog even when the stored one is recent. */
-    private fun refreshRemote(force: Boolean = false): List<Job> {
+    /**
+     * Loads the catalog and the rows' drinks; with [refetch], also the rows that already have
+     * theirs. [force] asks for the catalog even when a recent load is kept.
+     */
+    private fun refreshRemote(refetch: Boolean, force: Boolean = false): List<Job> {
         val catalog = viewModelScope.launch {
             try {
                 repository.refreshCatalogs(force = force)
@@ -114,11 +123,13 @@ class HotViewModel @Inject constructor(
             .map { it.filter }
             .filter { it.kind == FilterKind.DRINK_TYPE }
             .ifEmpty { fallbackFilters }
-        return listOf(catalog) + fetchFilters(filters)
+        return listOf(catalog) + fetchFilters(filters, refetch)
     }
 
-    private fun fetchFilters(filters: List<DrinkFilter>): List<Job> =
-        filters.map { filter ->
+    private fun fetchFilters(filters: List<DrinkFilter>, refetch: Boolean): List<Job> =
+        filters.mapNotNull { filter ->
+            if (!refetch && (filter.name in fetching || repository.hasFetched(filter))) return@mapNotNull null
+            fetching += filter.name
             viewModelScope.launch {
                 try {
                     repository.fetchAndCache(filter)
@@ -129,6 +140,8 @@ class HotViewModel @Inject constructor(
                     Log.e(TAG, "Failed to refresh ${filter.name}", e)
                     recordCrash(e)
                     onFailure(e)
+                } finally {
+                    fetching -= filter.name
                 }
             }
         }

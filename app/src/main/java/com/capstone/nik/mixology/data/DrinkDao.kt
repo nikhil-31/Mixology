@@ -8,6 +8,12 @@ import androidx.room.Transaction
 import com.capstone.nik.mixology.ui.model.IngredientMeasure
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * How many ids go in one `IN (...)` list. SQLite before 3.32 (Android 10 and older) takes
+ * at most 999 bind variables in a statement; this leaves room for the others it has.
+ */
+internal const val MAX_BIND_VARS = 900
+
 @Dao
 interface DrinkDao {
 
@@ -37,19 +43,32 @@ interface DrinkDao {
     @Query("UPDATE drinks SET saved = 0 WHERE saved = 1")
     suspend fun clearSavedFlags()
 
+    @Query("UPDATE drinks SET saved = :saved WHERE id IN (:ids)")
+    suspend fun setSavedIn(ids: List<String>, saved: Boolean)
+
     /** Flags exactly [ids] as saved. Ids with no cached drink are skipped. */
     @Transaction
     suspend fun replaceSaved(ids: List<String>) {
         clearSavedFlags()
-        ids.forEach { setSaved(it, true) }
+        ids.chunked(MAX_BIND_VARS).forEach { setSavedIn(it, true) }
     }
+
+    /** Drops the saved flag from [unsaved] and sets it on [saved]; other drinks keep theirs. */
+    @Transaction
+    suspend fun updateSaved(unsaved: List<String>, saved: List<String>) {
+        unsaved.chunked(MAX_BIND_VARS).forEach { setSavedIn(it, false) }
+        saved.chunked(MAX_BIND_VARS).forEach { setSavedIn(it, true) }
+    }
+
+    @Query("SELECT id FROM drinks WHERE id IN (:ids)")
+    suspend fun existingIdsIn(ids: List<String>): List<String>
+
+    /** Which of [ids] have a cached drink. */
+    suspend fun existingIds(ids: Collection<String>): List<String> =
+        ids.chunked(MAX_BIND_VARS).flatMap { existingIdsIn(it) }
 
     @Query("SELECT * FROM drinks WHERE id = :id")
     suspend fun getById(id: String): DrinkEntity?
-
-    /** Which of [ids] have a cached row. */
-    @Query("SELECT id FROM drinks WHERE id IN (:ids)")
-    suspend fun existingIds(ids: List<String>): List<String>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertDrinks(drinks: List<DrinkEntity>)
@@ -226,13 +245,4 @@ interface DrinkDao {
             insertCatalogTerms(names.map { CatalogTermEntity(kind, it) })
         }
     }
-
-    /** Swaps in every list in [terms] (by kind) in one transaction, so screens redraw once. */
-    @Transaction
-    suspend fun replaceCatalogs(terms: Map<String, List<String>>) {
-        terms.forEach { (kind, names) -> replaceCatalog(kind, names) }
-    }
-
-    @Query("SELECT EXISTS(SELECT 1 FROM catalog_terms)")
-    suspend fun hasCatalogTerms(): Boolean
 }

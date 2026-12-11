@@ -31,7 +31,7 @@ import androidx.compose.material.icons.filled.LocalDrink
 import androidx.compose.material.icons.filled.SportsBar
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.WineBar
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -61,6 +61,8 @@ import com.capstone.nik.mixology.R
 import com.capstone.nik.mixology.data.DrinkFilter
 import com.capstone.nik.mixology.repository.FilterKind
 import com.capstone.nik.mixology.ui.components.ConnectionErrorState
+import com.capstone.nik.mixology.ui.components.DrinkListSkeleton
+import com.capstone.nik.mixology.ui.components.EmptyState
 import com.capstone.nik.mixology.ui.components.IngredientImage
 import com.capstone.nik.mixology.ui.components.LocalCollapsingHeader
 import com.capstone.nik.mixology.ui.components.SearchField
@@ -109,8 +111,11 @@ fun CatalogScreen(
     onRetry: () -> Unit = {},
 ) {
     // The kind chips and search field lead the list, so they scroll away with the terms.
+    // It reads the kind and query alone, so a refresh or a bar change leaves it be.
+    val kind = state.kind
+    val query = state.query
     val header: @Composable () -> Unit = {
-        CatalogHeader(state = state, onSelectKind = onSelectKind, onQueryChanged = onQueryChanged)
+        CatalogHeader(kind = kind, query = query, onSelectKind = onSelectKind, onQueryChanged = onQueryChanged)
     }
     val collapsingHeader = LocalCollapsingHeader.current
     PullToRefreshBox(
@@ -140,7 +145,7 @@ fun CatalogScreen(
                 header()
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     when {
-                        state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                        state.loading -> DrinkListSkeleton(Modifier.align(Alignment.TopCenter))
                         state.error != null -> ConnectionErrorState(
                             error = state.error,
                             onRetry = onRetry,
@@ -156,7 +161,8 @@ fun CatalogScreen(
 
 @Composable
 private fun CatalogHeader(
-    state: CatalogUiState,
+    kind: FilterKind,
+    query: String,
     onSelectKind: (FilterKind) -> Unit,
     onQueryChanged: (String) -> Unit,
 ) {
@@ -165,18 +171,18 @@ private fun CatalogHeader(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(catalogTabs, key = { it.first.name }) { (kind, titleRes) ->
+            items(catalogTabs, key = { it.first.name }) { (tab, titleRes) ->
                 FilterChip(
-                    selected = state.kind == kind,
-                    onClick = { onSelectKind(kind) },
+                    selected = kind == tab,
+                    onClick = { onSelectKind(tab) },
                     label = { Text(stringResource(titleRes)) },
                 )
             }
         }
-        var queryText by remember(state.kind) { mutableStateOf(state.query) }
-        LaunchedEffect(state.query, state.kind) {
-            if (queryText != state.query) {
-                queryText = state.query
+        var queryText by remember(kind) { mutableStateOf(query) }
+        LaunchedEffect(query, kind) {
+            if (queryText != query) {
+                queryText = query
             }
         }
         SearchField(
@@ -194,10 +200,10 @@ private fun CatalogHeader(
 
 @Composable
 private fun CatalogNoTerms(modifier: Modifier = Modifier) {
-    Text(
-        text = stringResource(R.string.network_error_search_no_data_available),
-        modifier = modifier.padding(24.dp),
-        color = MaterialTheme.colorScheme.onSurface,
+    EmptyState(
+        icon = Icons.Outlined.SearchOff,
+        title = stringResource(R.string.network_error_search_no_data_available),
+        modifier = modifier,
     )
 }
 
@@ -218,11 +224,11 @@ private fun CatalogTermGrid(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = HEADER_KEY, span = { GridItemSpan(maxLineSpan) }, contentType = HEADER_KEY) {
+        item(key = HEADER_KEY, span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
             Box(Modifier.bleedHorizontally(GridPadding)) { header() }
         }
         if (terms.isEmpty()) {
-            item(key = NO_MATCHES_KEY, span = { GridItemSpan(maxLineSpan) }, contentType = NO_MATCHES_KEY) {
+            item(key = NO_MATCHES_KEY, span = { GridItemSpan(maxLineSpan) }, contentType = "empty") {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CatalogNoTerms() }
             }
         }
@@ -246,7 +252,8 @@ private fun CatalogTermIndex(
     header: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val sections = remember(terms) { groupCatalogTermsByLetter(terms) }
+    val index = remember(terms) { catalogLetterIndex(terms) }
+    val sections = index.sections
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val showIndex = sections.size >= 6
@@ -256,9 +263,9 @@ private fun CatalogTermIndex(
             modifier = modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 24.dp, end = if (showIndex) 28.dp else 0.dp),
         ) {
-            item(key = HEADER_KEY, contentType = HEADER_KEY) { header() }
+            item(key = HEADER_KEY, contentType = "header") { header() }
             if (terms.isEmpty()) {
-                item(key = NO_MATCHES_KEY, contentType = NO_MATCHES_KEY) {
+                item(key = NO_MATCHES_KEY, contentType = "empty") {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CatalogNoTerms() }
                 }
             }
@@ -290,9 +297,8 @@ private fun CatalogTermIndex(
                     .padding(end = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                sections.forEachIndexed { index, section ->
-                    // The header is item 0, so each letter is one further down.
-                    val target = 1 + sections.take(index).sumOf { it.terms.size + 1 }
+                sections.forEachIndexed { at, section ->
+                    val target = index.targets[at]
                     Text(
                         text = section.letter,
                         // 26 letters can't each be 48dp tall, so the strip is at least wide enough to hit.
@@ -310,6 +316,24 @@ private fun CatalogTermIndex(
             }
         }
     }
+}
+
+/** The A–Z list's [sections], and for each the list item its letter heading is at. */
+private class CatalogLetterIndex(
+    val sections: List<CatalogLetterSection>,
+    val targets: List<Int>,
+)
+
+private fun catalogLetterIndex(terms: List<String>): CatalogLetterIndex {
+    val sections = groupCatalogTermsByLetter(terms)
+    // The header is item 0, so the first letter is one further down.
+    var next = 1
+    val targets = sections.map { section ->
+        val target = next
+        next += section.terms.size + 1
+        target
+    }
+    return CatalogLetterIndex(sections, targets)
 }
 
 private val GridPadding = 16.dp

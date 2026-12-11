@@ -45,6 +45,13 @@ interface BarSync {
     /** Replaces the local bar with the account's, keeping changes the server has not seen yet. */
     suspend fun pull()
 
+    /**
+     * [pull]; with [fresh] false, a pull already on its way is waited for instead of
+     * starting another. Only for callers that don't know of a change that pull may have
+     * missed: after something else changed the account's bar (Ada, say), call [pull].
+     */
+    suspend fun pull(fresh: Boolean) = pull()
+
     companion object {
         private val NO_RECOMMENDATIONS: StateFlow<BarRecommendations?> = MutableStateFlow(null)
 
@@ -80,6 +87,7 @@ class NetworkBarSync internal constructor(
     )
 
     private val lock = Mutex()
+    private val runs = SharedRun<Unit>(scope)
     /**
      * Adds and removes the server has not acknowledged yet, keyed by lowercase name.
      * Mirrored in [prefs], so an edit made offline survives the process dying.
@@ -94,11 +102,12 @@ class NetworkBarSync internal constructor(
     init {
         scope.launch {
             // Signing in (or starting signed in) brings the account's bar down;
-            // signing out forgets the account's recommendations.
-            sessionStore.session.collect { session ->
-                if (session != null) {
-                    pull()
+            // signing out forgets the account's recommendations. A renewed token is neither.
+            sessionStore.account.collect { account ->
+                if (account != null) {
+                    pull(fresh = false)
                 } else {
+                    runs.forget()
                     latest.value = null
                     // Signed out: the account's unsent edits go with it. An expired
                     // session keeps them for when the same account signs back in.
@@ -121,10 +130,14 @@ class NetworkBarSync internal constructor(
         }
     }
 
-    override suspend fun pull() {
+    override suspend fun pull() = pull(fresh = true)
+
+    override suspend fun pull(fresh: Boolean) {
         val session = sessionStore.current() ?: return
-        lock.withLock {
-            runCatchingNetwork { pull(session) }
+        runs.run(session.accountState(), join = !fresh) {
+            lock.withLock {
+                runCatchingNetwork { pull(session) }
+            }
         }
     }
 

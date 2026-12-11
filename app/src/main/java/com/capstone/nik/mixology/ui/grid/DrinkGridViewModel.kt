@@ -115,7 +115,7 @@ class DrinkGridViewModel @Inject constructor(
 
     private suspend fun syncSaved() {
         try {
-            repository.syncSaved(force = true)
+            repository.syncSaved()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

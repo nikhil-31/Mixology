@@ -17,6 +17,7 @@ import com.capstone.nik.mixology.data.MixologyDatabase
 import com.capstone.nik.mixology.data.SessionStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -94,8 +95,19 @@ class SavedSyncTest {
         database.close()
     }
 
-    private fun TestScope.newSync() =
-        NetworkSavedSync(service, cocktails, database.drinkDao(), database.drinkNoteDao(), sessions, prefs, backgroundScope)
+    /** What the sync's clock reads; tests move it by hand. */
+    private var clock = 0L
+
+    private fun TestScope.newSync() = NetworkSavedSync(
+        service,
+        cocktails,
+        database.drinkDao(),
+        database.drinkNoteDao(),
+        sessions,
+        prefs,
+        backgroundScope,
+        now = { clock },
+    )
 
     private suspend fun cache(id: String, saved: Boolean = false, notes: String = "") {
         database.drinkDao().insertDrinks(
@@ -135,31 +147,125 @@ class SavedSyncTest {
     }
 
     @Test
-    fun missingDrinksAreLookedUpAFewAtATimeAndCachedOnesAreSkipped() = runTest {
+    fun onlyDrinksTheDeviceHasNeverSeenAreLookedUp_andOnlyOnce() = runTest {
         cache("cached")
-        val missing = (1..6).map { "remote$it" }
-        service.saved += missing + "cached" + "${Drink.USER_RECIPE_PREFIX}mine"
-        cocktails.lookupsById = missing.associateWith { id ->
-            CocktailDbResponse(listOf(cocktailDrink(id, id.uppercase())))
-        }
-        val gate = CompletableDeferred<Unit>()
-        cocktails.lookupGate = gate
+        service.saved += setOf("cached", "remote", "gone")
+        cocktails.lookupsById = mapOf("remote" to CocktailDbResponse(listOf(cocktailDrink("remote", "Remote"))))
+        cocktails.lookup = CocktailDbResponse()
 
-        newSync()
+        val sync = newSync()
         runCurrent()
 
-        // Four lookups out at once, not six, and none for the cached drink or the user's recipe.
-        assertEquals(4, cocktails.lookupsInFlight)
+        assertEquals(listOf("gone", "remote"), cocktails.lookedUp.sorted())
+        assertEquals(listOf("cached", "remote"), database.drinkDao().getSavedIds().sorted())
+
+        // The catalog has no "gone", so it is asked for again; the cached ones are not.
+        cocktails.lookedUp.clear()
+        sync.sync()
+        assertEquals(listOf("gone"), cocktails.lookedUp)
+        assertEquals(listOf("cached", "remote"), database.drinkDao().getSavedIds().sorted())
+    }
+
+    @Test
+    fun aDrinkUnsavedElsewhere_losesItsFlagAndTheOthersKeepTheirs() = runTest {
+        cache("kept")
+        cache("dropped")
+        service.saved += setOf("kept", "dropped")
+        val sync = newSync()
+        runCurrent()
+        assertEquals(listOf("dropped", "kept"), database.drinkDao().getSavedIds().sorted())
+
+        service.saved -= "dropped"
+        service.notes["kept"] = "Salt the rim"
+        sync.sync()
+
+        assertEquals(listOf("kept"), database.drinkDao().getSavedIds())
+        assertEquals(listOf(DrinkNoteEntity("kept", "Salt the rim")), database.drinkNoteDao().getAll())
+    }
+
+    @Test
+    fun aRenewedTokenOrANewAccessLevel_doesNotPullAgain() = runTest {
+        newSync()
+        runCurrent()
+        service.calls.clear()
+
+        sessions.save("token-2", 3600, "ada@example.com", "Ada", uid = "uid-1", access = "trial")
+        runCurrent()
+        sessions.updateAccess("subscribed")
+        runCurrent()
+        assertTrue(service.calls.isEmpty())
+
+        // Access that ran out and came back is worth another try: the server refused the last one.
+        sessions.updateAccess("free")
+        runCurrent()
+        service.calls.clear()
+        sessions.updateAccess("subscribed")
+        runCurrent()
+        assertEquals(listOf("GET"), service.calls)
+    }
+
+    @Test
+    fun aSyncAskedForWhileOneIsOnItsWay_sharesIt() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        service.gate = gate
+        val sync = newSync()
+        runCurrent() // The startup pull waits in GET sync.
+
+        var finished = 0
+        repeat(2) {
+            backgroundScope.launch {
+                sync.sync()
+                finished++
+            }
+        }
+        runCurrent()
+        assertEquals(0, finished)
+
+        service.saved += "remote"
         gate.complete(Unit)
         runCurrent()
 
-        assertEquals(missing.toSet(), cocktails.lookedUp.toSet())
-        assertEquals(missing.size, cocktails.lookedUp.size)
-        missing.forEach { id ->
-            val row = database.drinkDao().getById(id)
-            assertEquals(id.uppercase(), row?.name)
-            assertTrue(row!!.saved)
-        }
+        assertEquals(2, finished)
+        assertEquals(listOf("GET"), service.calls)
+
+        // Once it has finished, the next one asks the server again.
+        sync.sync()
+        assertEquals(listOf("GET", "GET"), service.calls)
+        assertEquals(setOf("remote"), sync.savedIds.value)
+    }
+
+    @Test
+    fun aSyncWithAMaxAge_isSkippedWhileTheLastOneIsRecent() = runTest {
+        val sync = newSync()
+        assertFalse(sync.synced)
+        runCurrent()
+        assertTrue(sync.synced)
+        service.calls.clear()
+
+        clock += 29_999
+        sync.sync(maxAgeMillis = 30_000)
+        assertTrue(service.calls.isEmpty())
+
+        // A refresh the user asked for doesn't look at the age.
+        sync.sync()
+        assertEquals(listOf("GET"), service.calls)
+
+        clock += 30_000
+        sync.sync(maxAgeMillis = 30_000)
+        assertEquals(listOf("GET", "GET"), service.calls)
+    }
+
+    @Test
+    fun anEditThatFailedToSend_isSentEvenByASyncWithAMaxAge() = runTest {
+        val sync = newSync()
+        runCurrent()
+        service.failWrites = true
+        sync.push("negroni", saved = true)
+        runCurrent()
+
+        service.failWrites = false
+        sync.sync(maxAgeMillis = 30_000)
+        assertEquals(setOf("negroni"), service.saved)
     }
 
     @Test

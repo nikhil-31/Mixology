@@ -530,24 +530,11 @@ class AdaViewModel @Inject constructor(
         networkMonitor.connectionMessage(context, error)
             ?: error.serverDetail()
 
-    /**
-     * Changes one message. Only that message is copied: the others keep the instances the
-     * list already shows, so a streamed reply doesn't redo every bubble's drinks.
-     */
     private fun updateAssistant(id: Long, block: (AdaMessage) -> AdaMessage) {
-        val index = transcript.indexOfLast { it.id == id }
-        if (index < 0) return
-        val updated = block(transcript[index])
-        transcript = transcript.replacing(index, updated)
-        val ids = savedIds
-        setState {
-            val shown = if (messages.size == transcript.size && messages[index].id == id) {
-                messages.replacing(index, updated.withSaved(ids))
-            } else {
-                transcript.map { it.withSaved(ids) }
-            }
-            copy(messages = shown)
+        transcript = transcript.map { message ->
+            if (message.id == id) block(message) else message
         }
+        publishMessages()
     }
 
     private fun publishMessages() {
@@ -660,11 +647,10 @@ internal fun Flow<ChatStreamEvent>.coalesceDeltas(): Flow<ChatStreamEvent> = flo
     }
 }
 
-private fun <T> List<T>.replacing(index: Int, item: T): List<T> =
-    toMutableList().also { it[index] = item }
-
 private fun AdaMessage.withSaved(ids: Set<String>): AdaMessage {
-    if (drinks.isEmpty()) return this
+    // The same object when nothing changes: every token republishes the transcript, and a
+    // new copy of an older message would redraw its row and its drink cards each time.
+    if (drinks.all { it.saved == (it.id in ids) }) return this
     return copy(drinks = drinks.map { drink -> drink.copy(saved = drink.id in ids) })
 }
 

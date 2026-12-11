@@ -51,10 +51,15 @@ fun DrinkCard(
     posterAspectRatio: Float = 1f,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    Box {
+    val saveLabel = stringResource(
+        if (item.saved) R.string.content_desc_unsave_cocktail else R.string.content_desc_save_cocktail,
+    )
+    // The root takes the caller's modifier, so Modifier.animateItem() works; the card fills it.
+    Box(modifier = modifier, propagateMinConstraints = true) {
     Card(
-        modifier = modifier.combinedClickable(
+        modifier = Modifier.combinedClickable(
             onClick = onClick,
+            onLongClickLabel = if (item.isUserRecipe) null else saveLabel,
             onLongClick = { if (!item.isUserRecipe) menuOpen = true },
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
@@ -72,6 +77,8 @@ fun DrinkCard(
             DrinkImage(
                 url = item.thumb,
                 modifier = Modifier.fillMaxSize(),
+                // Decorative: the name is on the card.
+                contentDescription = null,
             )
             Box(
                 modifier = Modifier
@@ -122,17 +129,7 @@ fun DrinkCard(
             onDismissRequest = { menuOpen = false },
         ) {
             DropdownMenuItem(
-                text = {
-                    Text(
-                        stringResource(
-                            if (item.saved) {
-                                R.string.content_desc_unsave_cocktail
-                            } else {
-                                R.string.content_desc_save_cocktail
-                            },
-                        ),
-                    )
-                },
+                text = { Text(saveLabel) },
                 onClick = {
                     menuOpen = false
                     onToggleSaved()

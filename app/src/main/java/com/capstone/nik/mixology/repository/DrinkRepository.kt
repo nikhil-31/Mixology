@@ -2,8 +2,9 @@ package com.capstone.nik.mixology.repository
 
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
+import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import com.capstone.nik.mixology.Network.CocktailService
 import com.capstone.nik.mixology.Network.remoteModel.CatalogListResponse
 import com.capstone.nik.mixology.Network.remoteModel.CocktailDbDrink
@@ -13,6 +14,7 @@ import com.capstone.nik.mixology.data.BarIngredientEntity
 import com.capstone.nik.mixology.data.Drink
 import com.capstone.nik.mixology.data.DrinkDao
 import com.capstone.nik.mixology.data.DrinkFilter
+import com.capstone.nik.mixology.data.MAX_BIND_VARS
 import com.capstone.nik.mixology.data.ShoppingDao
 import com.capstone.nik.mixology.data.ShoppingItemEntity
 import com.capstone.nik.mixology.data.ShoppingSection
@@ -63,18 +65,20 @@ class DrinkRepository @Inject constructor(
     private val barSync: BarSync = BarSync.None,
 ) {
 
+    /** Drinks by filter name, in the order the lists were last fetched. */
     private val remoteLists = MutableStateFlow<Map<String, List<Drink>>>(emptyMap())
-    /** Holds when the catalog terms in Room were last loaded from the server. */
-    private val catalogPrefs: SharedPreferences by lazy {
-        context.getSharedPreferences(CATALOG_PREFS, Context.MODE_PRIVATE)
-    }
-    /** One catalog load at a time, so screens opening together share it. */
+    private val catalogTerms = MutableStateFlow<Map<FilterKind, List<String>>>(emptyMap())
+    /** One [refreshCatalogs] at a time, so screens that open together share its answer. */
     private val catalogLock = Mutex()
-    /** When [syncSaved] last asked the server; 0 before the first time. */
-    @Volatile private var savedSyncedAt = 0L
+    /** When [catalogTerms] was last loaded, by [clock]; null until it has been. Guarded by [catalogLock]. */
+    private var catalogsLoadedAt: Long? = null
+    /** The saved set the widgets were last told about; null until they have been told. */
+    @Volatile
+    private var widgetSaved: Set<String>? = null
 
-    /** The clock for [refreshCatalogs] and [syncSaved]; tests move it. */
-    internal var now: () -> Long = System::currentTimeMillis
+    /** A clock that only goes forward, for telling how old the catalogs are. */
+    @VisibleForTesting
+    internal var clock: () -> Long = SystemClock::elapsedRealtime
     /** The ingredient catalog with categories and use counts; empty until [refreshBarTerms] works. */
     private val barTerms = MutableStateFlow<List<BarTerm>>(emptyList())
     /** Bumped to load the public bar recommendations again after a failure. */
@@ -84,10 +88,12 @@ class DrinkRepository @Inject constructor(
     fun observeDrinks(filter: DrinkFilter): Flow<List<Drink>> {
         val drinksFlow = if (filter.showEmptySaved) {
             savedSync.savedIds.flatMapLatest { ids ->
-                if (ids.isEmpty()) flowOf(emptyList()) else dao.observeByIds(ids.toList())
+                // Room emits again for any write to the table, not only to these rows.
+                if (ids.isEmpty()) flowOf(emptyList()) else dao.observeByIds(ids.toList()).distinctUntilChanged()
             }.map { entities -> entities.map { it.toDrink(savedOverride = true) } }
         } else {
-            remoteLists.map { lists -> lists[filter.name].orEmpty() }
+            // Another filter's list arriving isn't a change to this one.
+            remoteLists.map { lists -> lists[filter.name].orEmpty() }.distinctUntilChanged()
         }
         return combine(drinksFlow, savedSync.savedIds, savedSync.notes) { drinks, saved, notes ->
             drinks.map { drink -> drink.copy(saved = drink.id in saved, notes = notes[drink.id].orEmpty()) }
@@ -104,15 +110,35 @@ class DrinkRepository @Inject constructor(
             FilterKind.DRINK_TYPE -> service.getDrinkTypeFilter(query)
         }
         val drinks = drinksFrom(response)
-        remoteLists.update { current -> current + (filter.name to drinks) }
+        remoteLists.update { current -> withList(current, filter.name, drinks) }
         return withSaved(drinks)
+    }
+
+    /** Whether [fetchAndCache] has already brought [filter]'s drinks in since the app started. */
+    fun hasFetched(filter: DrinkFilter): Boolean = filter.name in remoteLists.value
+
+    /**
+     * [lists] with [drinks] under [name], newest last. Searching by ingredient adds a list
+     * per term typed, so only the latest few of those are kept; the catalog's own filters all stay.
+     */
+    private fun withList(
+        lists: Map<String, List<Drink>>,
+        name: String,
+        drinks: List<Drink>,
+    ): Map<String, List<Drink>> {
+        val updated = LinkedHashMap(lists)
+        updated.remove(name)
+        updated[name] = drinks
+        val searched = updated.keys.filter { it.startsWith(INGREDIENT_SEARCH_PREFIX) }
+        searched.take((searched.size - MAX_INGREDIENT_SEARCH_LISTS).coerceAtLeast(0)).forEach { updated.remove(it) }
+        return updated
     }
 
     fun observeSavedIds(): Flow<Set<String>> = savedSync.savedIds
 
     fun observeRecentlyViewed(): Flow<List<Drink>> {
         return combine(
-            dao.observeRecentlyViewed(MAX_RECENTLY_VIEWED),
+            dao.observeRecentlyViewed(MAX_RECENTLY_VIEWED).distinctUntilChanged(),
             savedSync.savedIds,
             savedSync.notes,
         ) { drinks, saved, notes ->
@@ -142,52 +168,44 @@ class DrinkRepository @Inject constructor(
     /** The account's notes by drink id, as SavedSync holds them. */
     fun observeNotes(): Flow<Map<String, String>> = savedSync.notes
 
-    /** The [kind] terms kept in Room by [refreshCatalogs]; they show offline and before a load. */
     fun observeCatalog(kind: FilterKind): Flow<List<String>> =
-        dao.observeCatalog(kind.name)
-            .map { rows -> rows.map { it.name } }
-            .distinctUntilChanged()
+        catalogTerms.map { terms -> terms[kind].orEmpty() }.distinctUntilChanged()
 
     /**
-     * Loads the four catalog lists in parallel and keeps them in Room. Within [CATALOG_TTL_MS]
-     * of the last load nothing is asked for, unless [force] (pull to refresh). A failure keeps
-     * the stored lists and throws.
+     * Loads the four catalog lists. Several screens ask as they open, so a load that
+     * worked less than [CATALOG_MAX_AGE_MS] ago is kept; [force] asks again regardless,
+     * for a refresh the user pulled.
      */
     suspend fun refreshCatalogs(force: Boolean = false) {
         catalogLock.withLock {
-            if (!force && catalogIsFresh()) return
-            val terms = coroutineScope {
+            val loadedAt = catalogsLoadedAt
+            if (!force && loadedAt != null && clock() - loadedAt < CATALOG_MAX_AGE_MS) return
+            catalogTerms.value = coroutineScope {
                 val categories = async { terms(service.listCategories()) }
                 val glasses = async { terms(service.listGlasses()) }
                 val ingredients = async { terms(service.listIngredients()) }
                 val alcoholic = async { terms(service.listAlcoholic()) }
                 mapOf(
-                    FilterKind.DRINK_TYPE.name to categories.await(),
-                    FilterKind.GLASS.name to glasses.await(),
-                    FilterKind.INGREDIENT.name to ingredients.await(),
-                    FilterKind.ALCOHOL.name to alcoholic.await(),
+                    FilterKind.DRINK_TYPE to categories.await(),
+                    FilterKind.GLASS to glasses.await(),
+                    FilterKind.INGREDIENT to ingredients.await(),
+                    FilterKind.ALCOHOL to alcoholic.await(),
                 )
             }
-            dao.replaceCatalogs(terms)
-            catalogPrefs.edit().putLong(KEY_CATALOG_FETCHED_AT, now()).apply()
+            catalogsLoadedAt = clock()
         }
     }
 
     /**
-     * Loads only the ingredient list into Room, for My Bar's pull to refresh, which shows no
-     * other list. The other lists and their [CATALOG_TTL_MS] clock are left alone. A failure
-     * keeps the stored list and throws.
+     * Loads only the ingredient list, for My Bar's pull to refresh, which shows no other
+     * list. The other lists, and when they were loaded, are left alone. A failure keeps the
+     * list that was there and throws.
      */
     suspend fun refreshIngredientCatalog() {
         catalogLock.withLock {
-            dao.replaceCatalog(FilterKind.INGREDIENT.name, terms(service.listIngredients()))
+            val ingredients = terms(service.listIngredients())
+            catalogTerms.update { it + (FilterKind.INGREDIENT to ingredients) }
         }
-    }
-
-    private suspend fun catalogIsFresh(): Boolean {
-        val fetchedAt = catalogPrefs.getLong(KEY_CATALOG_FETCHED_AT, 0L)
-        val age = now() - fetchedAt
-        return fetchedAt > 0L && age in 0 until CATALOG_TTL_MS && dao.hasCatalogTerms()
     }
 
     suspend fun search(query: String): List<Drink> {
@@ -217,21 +235,14 @@ class DrinkRepository @Inject constructor(
     }
 
     /**
-     * Brings in drinks saved on the account from other devices. Several screens ask on open,
-     * so a call within [SAVED_SYNC_THROTTLE_MS] of the last one does nothing unless [force].
-     * The widgets are redrawn only when the saved set changed.
+     * Brings in drinks saved on the account from other devices. With [maxAgeMillis], a sync
+     * that finished more recently than that is taken as current: for a screen that only
+     * wants the list reasonably fresh as it opens, not for a refresh the user asked for.
      */
-    suspend fun syncSaved(force: Boolean = false) {
-        if (!force && syncedSavedRecently()) return
-        savedSyncedAt = now()
-        val before = savedSync.savedIds.value
-        savedSync.sync()
-        if (savedSync.savedIds.value != before) notifyWidgets()
-    }
-
-    private fun syncedSavedRecently(): Boolean {
-        val last = savedSyncedAt
-        return last > 0L && now() - last in 0 until SAVED_SYNC_THROTTLE_MS
+    suspend fun syncSaved(maxAgeMillis: Long = 0) {
+        savedSync.sync(maxAgeMillis)
+        // The widgets only list saved drinks: nothing to redraw when the set is as they last saw it.
+        if (savedSync.savedIds.value != widgetSaved) notifyWidgets()
     }
 
     /** Notes live only on the server; nothing is written to Room. */
@@ -246,10 +257,9 @@ class DrinkRepository @Inject constructor(
             val drinks = items.map { it.drinkId }
                 .filter { it.isNotEmpty() }
                 .distinct()
-                .chunked(MAX_QUERY_IDS)
+                .chunked(MAX_BIND_VARS)
                 .flatMap { ids -> dao.getByIds(ids) }
-                .map { it.toDrink() }
-                .associateBy { it.id }
+                .associate { it.id to it.toDrink() }
             emit(groupShoppingSections(items, drinks))
         }
     }
@@ -293,9 +303,13 @@ class DrinkRepository @Inject constructor(
         barSync.push(name, owned = false)
     }
 
-    /** Brings the account's bar down from the server; does nothing when signed out. */
-    suspend fun syncBar() {
-        barSync.pull()
+    /**
+     * Brings the account's bar down from the server; does nothing when signed out. Pass
+     * [fresh] false when a pull already on its way will do (a screen opening), and leave it
+     * true after the account's bar was changed by something else or the user asked to refresh.
+     */
+    suspend fun syncBar(fresh: Boolean = true) {
+        barSync.pull(fresh)
     }
 
     /**
@@ -370,7 +384,7 @@ class DrinkRepository @Inject constructor(
             if (name.isEmpty() || key in existing || !seen.add(key)) return@mapNotNull null
             ShoppingItemEntity(name = name, drinkId = drink.id)
         }
-        // One write, so the list redraws (and regroups) once rather than per ingredient.
+        // One statement, so the list's watchers hear of it once rather than per ingredient.
         if (added.isNotEmpty()) shoppingDao.insertNew(added)
         shoppingSync.push()
     }
@@ -388,8 +402,12 @@ class DrinkRepository @Inject constructor(
         return true
     }
 
-    /** Brings in the account's shopping list, after sending any local edits; false when it couldn't. */
-    suspend fun syncShopping(): Boolean = shoppingSync.sync()
+    /**
+     * Brings in the account's shopping list, after sending any local edits; false when it
+     * couldn't. Pass [fresh] false when a sync already on its way will do (a screen opening),
+     * and leave it true after the list was changed by something else or the user asked to refresh.
+     */
+    suspend fun syncShopping(fresh: Boolean = true): Boolean = shoppingSync.sync(fresh)
 
     suspend fun removeFromShoppingList(drinkId: String) {
         shoppingDao.deleteForDrink(drinkId)
@@ -401,8 +419,22 @@ class DrinkRepository @Inject constructor(
         shoppingSync.push()
     }
 
+    /** [setShoppingChecked] for several items as one change to the list. */
+    suspend fun setShoppingItemsChecked(ids: List<Long>, checked: Boolean) {
+        if (ids.isEmpty()) return
+        shoppingDao.setChecked(ids, checked)
+        shoppingSync.push()
+    }
+
     suspend fun removeShoppingItem(id: Long) {
         shoppingDao.delete(id)
+        shoppingSync.push()
+    }
+
+    /** [removeShoppingItem] for several items as one change to the list. */
+    suspend fun removeShoppingItems(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        shoppingDao.delete(ids)
         shoppingSync.push()
     }
 
@@ -420,15 +452,15 @@ class DrinkRepository @Inject constructor(
 
     /** For the widget, which may run before the app has pulled the account's list. */
     suspend fun getSavedSync(): List<Drink> {
-        // An account with nothing saved would otherwise ask the server on every redraw.
-        if (savedSync.savedIds.value.isEmpty() && !syncedSavedRecently()) {
-            savedSyncedAt = now()
-            savedSync.sync()
-        }
+        // Once a sync has worked, an empty list is the account's answer, not a reason to ask again.
+        if (savedSync.savedIds.value.isEmpty() && !savedSync.synced) savedSync.sync()
         val ids = savedSync.savedIds.value
         if (ids.isEmpty()) return emptyList()
         val notes = savedSync.notes.value
-        return dao.getByIds(ids.toList()).map { it.toDrink(savedOverride = true).copy(notes = notes[it.id].orEmpty()) }
+        return ids.chunked(MAX_BIND_VARS)
+            .flatMap { dao.getByIds(it) }
+            .sortedBy { it.name }
+            .map { it.toDrink(savedOverride = true).copy(notes = notes[it.id].orEmpty()) }
     }
 
     private fun drinksFrom(response: CocktailDbResponse): List<Drink> {
@@ -457,6 +489,7 @@ class DrinkRepository @Inject constructor(
     }
 
     private fun notifyWidgets() {
+        widgetSaved = savedSync.savedIds.value
         context.sendBroadcast(
             Intent(ACTION_DATABASE_UPDATED).setPackage(context.packageName),
         )
@@ -468,14 +501,11 @@ class DrinkRepository @Inject constructor(
         const val MAX_RECENTLY_VIEWED = 30
         /** How long the bar must sit still before the public recommendations are asked for again. */
         const val BAR_DEBOUNCE_MS = 300L
-        /** How long the catalog terms in Room count as current; pull to refresh loads them sooner. */
-        const val CATALOG_TTL_MS = 24L * 60 * 60 * 1000
-        /** The shortest gap between two saved-list pulls that [syncSaved] makes. */
-        const val SAVED_SYNC_THROTTLE_MS = 30_000L
-        internal const val CATALOG_PREFS = "catalog_terms"
-        internal const val KEY_CATALOG_FETCHED_AT = "fetched_at"
-        /** Below SQLite's 999 bound variables. */
-        private const val MAX_QUERY_IDS = 500
+        /** How long loaded catalog lists are taken as current; they change with the catalog, which is rare. */
+        const val CATALOG_MAX_AGE_MS = 10 * 60 * 1000L
+        /** How many searched-ingredient lists are kept; see [withList]. */
+        private const val MAX_INGREDIENT_SEARCH_LISTS = 20
+        private val INGREDIENT_SEARCH_PREFIX = "${FilterKind.INGREDIENT.name}:"
 
         fun hasUsableThumb(drink: CocktailDbDrink): Boolean = drink.hasUsableThumb()
     }

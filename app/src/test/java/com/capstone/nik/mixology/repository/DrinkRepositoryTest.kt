@@ -31,9 +31,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.junit.Assert.fail
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
@@ -88,6 +86,128 @@ class DrinkRepositoryTest {
         val drinks = repository.observeDrinks(DrinkFilter.GIN).first()
         assertEquals(listOf("Gin Fizz"), drinks.map { it.name })
         assertTrue(database.drinkDao().getRecipes().isEmpty())
+    }
+
+    @Test
+    fun refreshCatalogs_keepsARecentLoad_unlessForcedOrOld() = runTest {
+        var now = 0L
+        repository.clock = { now }
+        service.categories = catalog("Cocktail")
+
+        repository.refreshCatalogs()
+        repository.refreshCatalogs()
+        assertEquals(1, service.catalogLoads)
+        assertEquals(listOf("Cocktail"), repository.observeCatalog(FilterKind.DRINK_TYPE).first())
+
+        service.categories = catalog("Cocktail", "Shake")
+        repository.refreshCatalogs(force = true)
+        assertEquals(2, service.catalogLoads)
+        assertEquals(listOf("Cocktail", "Shake"), repository.observeCatalog(FilterKind.DRINK_TYPE).first())
+
+        now += DrinkRepository.CATALOG_MAX_AGE_MS
+        repository.refreshCatalogs()
+        assertEquals(3, service.catalogLoads)
+    }
+
+    @Test
+    fun refreshCatalogs_thatFailed_isTriedAgainByTheNextCaller() = runTest {
+        service.failWithIo = true
+        assertTrue(runCatching { repository.refreshCatalogs() }.isFailure)
+
+        service.failWithIo = false
+        service.categories = catalog("Cocktail")
+        repository.refreshCatalogs()
+        assertEquals(listOf("Cocktail"), repository.observeCatalog(FilterKind.DRINK_TYPE).first())
+    }
+
+    @Test
+    fun ingredientSearches_keepOnlyTheLatestLists_andEveryCatalogFilter() = runTest {
+        service.ingredient = CocktailDbResponse(listOf(cocktailDrink("2", "Gin Fizz")))
+        repository.fetchAndCache(DrinkFilter.GIN)
+        val searched = (1..25).map { DrinkFilter.dynamic(FilterKind.INGREDIENT, "Term $it") }
+        searched.forEach { repository.fetchAndCache(it) }
+
+        assertTrue(repository.hasFetched(DrinkFilter.GIN))
+        assertFalse(repository.hasFetched(searched.first()))
+        assertTrue(repository.hasFetched(searched.last()))
+        assertEquals(20, searched.count { repository.hasFetched(it) })
+    }
+
+    @Test
+    fun shoppingItems_checkedOrRemovedTogether_areSentAsOneChange() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        var pushes = 0
+        val sync = object : ShoppingSync {
+            override fun push() {
+                pushes++
+            }
+            override suspend fun sync() = true
+        }
+        val repo = DrinkRepository(
+            database.drinkDao(),
+            database.shoppingDao(),
+            database.barDao(),
+            service,
+            context,
+            shoppingSync = sync,
+        )
+        repo.addToShoppingList(
+            Drink(
+                id = "1",
+                name = "Margarita",
+                thumb = "",
+                ingredients = listOf(
+                    IngredientMeasure("Lime", "1"),
+                    IngredientMeasure("Salt", "1 pinch"),
+                    IngredientMeasure("lime", "1"),
+                ),
+            ),
+        )
+        val items = repo.observeShopping().first()
+        assertEquals(listOf("Lime", "Salt"), items.map { it.name })
+        assertEquals(1, pushes)
+
+        repo.setShoppingItemsChecked(items.map { it.id }, checked = true)
+        assertTrue(repo.observeShopping().first().all { it.checked })
+        assertEquals(2, pushes)
+
+        repo.removeShoppingItems(items.map { it.id })
+        assertTrue(repo.observeShopping().first().isEmpty())
+        assertEquals(3, pushes)
+
+        // Nothing to change is nothing to send.
+        repo.removeShoppingItems(emptyList())
+        assertEquals(3, pushes)
+    }
+
+    @Test
+    fun getSavedSync_asksTheServerOnlyUntilASyncHasWorked() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        var syncs = 0
+        var done = false
+        val savedSync = object : SavedSync {
+            override val savedIds: StateFlow<Set<String>> = MutableStateFlow(emptySet())
+            override val notes: StateFlow<Map<String, String>> = MutableStateFlow(emptyMap())
+            override val synced: Boolean get() = done
+            override fun push(id: String, saved: Boolean) = Unit
+            override fun pushNotes(id: String, notes: String) = Unit
+            override suspend fun sync() {
+                syncs++
+                done = true
+            }
+        }
+        val repo = DrinkRepository(
+            database.drinkDao(),
+            database.shoppingDao(),
+            database.barDao(),
+            service,
+            context,
+            savedSync = savedSync,
+        )
+
+        assertTrue(repo.getSavedSync().isEmpty())
+        assertTrue(repo.getSavedSync().isEmpty())
+        assertEquals(1, syncs)
     }
 
     @Test
@@ -439,161 +559,21 @@ class DrinkRepositoryTest {
     }
 
     @Test
-    fun refreshCatalogs_keepsTheTermsInRoomAndSkipsTheServerWhileFresh() = runTest {
-        var clock = 1_000L
-        repository.now = { clock }
-        service.ingredients = catalog("Vodka", "Gin", "Gin")
-        service.glasses = catalog("Coupe")
-
-        repository.refreshCatalogs()
-        assertEquals(4, service.catalogListCalls)
-        assertEquals(listOf("Gin", "Vodka"), repository.observeCatalog(FilterKind.INGREDIENT).first())
-        assertEquals(listOf("Coupe"), repository.observeCatalog(FilterKind.GLASS).first())
-
-        // A new repository (the next launch) reads them from Room without asking.
-        val context = ApplicationProvider.getApplicationContext<Application>()
-        val next = DrinkRepository(database.drinkDao(), database.shoppingDao(), database.barDao(), service, context)
-        next.now = { clock }
-        assertEquals(listOf("Gin", "Vodka"), next.observeCatalog(FilterKind.INGREDIENT).first())
-        next.refreshCatalogs()
-        assertEquals(4, service.catalogListCalls)
-
-        // Pull to refresh asks anyway.
-        service.ingredients = catalog("Rum")
-        next.refreshCatalogs(force = true)
-        assertEquals(8, service.catalogListCalls)
-        assertEquals(listOf("Rum"), next.observeCatalog(FilterKind.INGREDIENT).first())
-
-        // Once the stored terms are a day old they are loaded again.
-        clock += DrinkRepository.CATALOG_TTL_MS
-        next.refreshCatalogs()
-        assertEquals(12, service.catalogListCalls)
-    }
-
-    @Test
     fun refreshIngredientCatalog_asksForTheIngredientsAlone() = runTest {
         service.ingredients = catalog("Gin")
         service.glasses = catalog("Coupe")
         repository.refreshCatalogs()
-        val before = service.catalogListCalls
+        val loads = service.catalogLoads
 
         service.ingredients = catalog("Rum", "Gin")
         service.glasses = catalog("Highball")
         repository.refreshIngredientCatalog()
-        assertEquals(before + 1, service.catalogListCalls)
+        assertEquals(loads, service.catalogLoads)
         assertEquals(listOf("Gin", "Rum"), repository.observeCatalog(FilterKind.INGREDIENT).first())
         assertEquals(listOf("Coupe"), repository.observeCatalog(FilterKind.GLASS).first())
 
         service.failWithIo = true
-        try {
-            repository.refreshIngredientCatalog()
-            fail("expected the refresh to fail")
-        } catch (expected: java.net.ConnectException) {
-        }
+        assertTrue(runCatching { repository.refreshIngredientCatalog() }.isFailure)
         assertEquals(listOf("Gin", "Rum"), repository.observeCatalog(FilterKind.INGREDIENT).first())
-    }
-
-    @Test
-    fun refreshCatalogs_failureKeepsTheStoredTerms() = runTest {
-        var clock = 1_000L
-        repository.now = { clock }
-        service.ingredients = catalog("Gin")
-        repository.refreshCatalogs()
-
-        clock += DrinkRepository.CATALOG_TTL_MS
-        service.failWithIo = true
-        try {
-            repository.refreshCatalogs()
-            fail("expected the refresh to fail")
-        } catch (expected: java.net.ConnectException) {
-        }
-        assertEquals(listOf("Gin"), repository.observeCatalog(FilterKind.INGREDIENT).first())
-
-        // Still stale, so the next call tries again.
-        service.failWithIo = false
-        val before = service.catalogListCalls
-        repository.refreshCatalogs()
-        assertEquals(before + 4, service.catalogListCalls)
-    }
-
-    @Test
-    fun syncSaved_isThrottledAndRedrawsTheWidgetOnlyWhenTheListChanged() = runTest {
-        val context = ApplicationProvider.getApplicationContext<Application>()
-        val ids = MutableStateFlow(setOf("11007"))
-        var remote = setOf("11007")
-        var syncs = 0
-        val savedSync = object : SavedSync {
-            override val savedIds: StateFlow<Set<String>> = ids
-            override val notes: StateFlow<Map<String, String>> = MutableStateFlow(emptyMap())
-            override fun push(id: String, saved: Boolean) = Unit
-            override fun pushNotes(id: String, notes: String) = Unit
-            override suspend fun sync() {
-                syncs++
-                ids.value = remote
-            }
-        }
-        var clock = 1_000L
-        val repo = DrinkRepository(
-            database.drinkDao(),
-            database.shoppingDao(),
-            database.barDao(),
-            service,
-            context,
-            savedSync = savedSync,
-        )
-        repo.now = { clock }
-        fun widgetBroadcasts() = shadowOf(context).broadcastIntents
-            .count { it.action == DrinkRepository.ACTION_DATABASE_UPDATED }
-
-        repo.syncSaved()
-        assertEquals(1, syncs)
-        assertEquals(0, widgetBroadcasts())
-
-        // Opening another screen straight after doesn't ask again.
-        clock += 1_000
-        remote = setOf("11007", "11000")
-        repo.syncSaved()
-        assertEquals(1, syncs)
-
-        repo.syncSaved(force = true)
-        assertEquals(2, syncs)
-        assertEquals(1, widgetBroadcasts())
-
-        clock += DrinkRepository.SAVED_SYNC_THROTTLE_MS
-        repo.syncSaved()
-        assertEquals(3, syncs)
-        assertEquals(1, widgetBroadcasts())
-    }
-
-    @Test
-    fun widgetReadOfAnEmptySavedList_asksTheServerAtMostOncePerThrottle() = runTest {
-        val context = ApplicationProvider.getApplicationContext<Application>()
-        var syncs = 0
-        val savedSync = object : SavedSync {
-            override val savedIds: StateFlow<Set<String>> = MutableStateFlow(emptySet())
-            override val notes: StateFlow<Map<String, String>> = MutableStateFlow(emptyMap())
-            override fun push(id: String, saved: Boolean) = Unit
-            override fun pushNotes(id: String, notes: String) = Unit
-            override suspend fun sync() {
-                syncs++
-            }
-        }
-        var clock = 1_000L
-        val repo = DrinkRepository(
-            database.drinkDao(),
-            database.shoppingDao(),
-            database.barDao(),
-            service,
-            context,
-            savedSync = savedSync,
-        )
-        repo.now = { clock }
-
-        assertTrue(repo.getSavedSync().isEmpty())
-        assertTrue(repo.getSavedSync().isEmpty())
-        assertEquals(1, syncs)
-        clock += DrinkRepository.SAVED_SYNC_THROTTLE_MS
-        repo.getSavedSync()
-        assertEquals(2, syncs)
     }
 }

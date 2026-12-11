@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -255,7 +255,7 @@ fun AuthScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 8.dp)
-                    .height(52.dp)
+                    .heightIn(min = 52.dp)
                     .testTag("auth_submit"),
             ) {
                 if (state.submitting) {
@@ -295,7 +295,7 @@ fun AuthScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .heightIn(min = 52.dp)
                     .testTag("auth_apple"),
             ) {
                 Text(stringResource(R.string.auth_continue_with_apple))
@@ -308,7 +308,7 @@ fun AuthScreen(
                 enabled = !state.submitting && activity != null,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .heightIn(min = 52.dp)
                     .testTag("auth_google"),
             ) {
                 Text(stringResource(R.string.auth_continue_with_google))

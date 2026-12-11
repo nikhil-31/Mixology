@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -22,11 +23,11 @@ import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -41,17 +42,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.capstone.nik.mixology.R
 import com.capstone.nik.mixology.data.Drink
 import com.capstone.nik.mixology.ui.components.DrinkCard
-import com.capstone.nik.mixology.ui.components.DrinkGridColumns
+import com.capstone.nik.mixology.ui.components.DrinkGridSkeleton
 import com.capstone.nik.mixology.ui.components.DrinkListItem
-import com.capstone.nik.mixology.ui.components.DrinkResultsSkeleton
-import com.capstone.nik.mixology.ui.components.LocalCollapsingHeader
-import com.capstone.nik.mixology.ui.components.collapsingHeaderScroll
+import com.capstone.nik.mixology.ui.components.DrinkListSkeleton
 import com.capstone.nik.mixology.ui.components.DrinkResultsHeader
 import com.capstone.nik.mixology.ui.components.DrinkResultsNoMatches
 import com.capstone.nik.mixology.ui.components.DrinkViewToggle
 import com.capstone.nik.mixology.ui.components.EmptyState
+import com.capstone.nik.mixology.ui.components.LocalCollapsingHeader
 import com.capstone.nik.mixology.ui.components.SavedDrinkCardAspectRatio
 import com.capstone.nik.mixology.ui.components.bleedHorizontally
+import com.capstone.nik.mixology.ui.components.collapsingHeaderScroll
 import com.capstone.nik.mixology.ui.mvi.CollectMviEffects
 
 @Composable
@@ -116,45 +117,49 @@ fun MyRecipesScreen(
         }
         when {
             state.recipes.isNotEmpty() && state.listView -> LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .collapsingHeaderScroll(collapsingHeader)
-                    .testTag("my_recipes_list"),
+                modifier = Modifier.fillMaxSize().collapsingHeaderScroll(collapsingHeader).testTag("my_recipes_list"),
                 contentPadding = PaddingValues(bottom = FabClearance),
             ) {
-                item(key = HEADER_KEY, contentType = HEADER_KEY) { header(Modifier) }
+                item(key = HEADER_KEY, contentType = "header") { header(Modifier) }
                 if (noMatches) {
-                    item(key = NO_MATCHES_KEY, contentType = NO_MATCHES_KEY) {
+                    item(key = NO_MATCHES_KEY, contentType = "no_matches") {
                         DrinkResultsNoMatches(Modifier.testTag("my_recipes_no_matches"))
                     }
                 }
-                lazyListItems(visible, key = { it.id }, contentType = { RECIPE_TYPE }) { recipe ->
-                    DrinkListItem(drink = recipe, onDrinkClick = onRecipeClick, onToggleSaved = {})
+                lazyListItems(visible, key = { it.id }, contentType = { "drink" }) { recipe ->
+                    DrinkListItem(
+                        drink = recipe,
+                        onDrinkClick = onRecipeClick,
+                        onToggleSaved = {},
+                        modifier = Modifier.animateItem(),
+                    )
                 }
             }
             state.recipes.isNotEmpty() -> LazyVerticalGrid(
-                columns = DrinkGridColumns,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .collapsingHeaderScroll(collapsingHeader)
-                    .testTag("my_recipes_grid"),
+                columns = GridCells.Adaptive(minSize = GridMinCell),
+                modifier = Modifier.fillMaxSize().collapsingHeaderScroll(collapsingHeader).testTag("my_recipes_grid"),
                 contentPadding = PaddingValues(GridGutter, GridGutter, GridGutter, FabClearance),
                 horizontalArrangement = Arrangement.spacedBy(GridGutter),
                 verticalArrangement = Arrangement.spacedBy(GridGutter),
             ) {
-                item(key = HEADER_KEY, span = { GridItemSpan(maxLineSpan) }, contentType = HEADER_KEY) {
+                item(key = HEADER_KEY, span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
                     header(Modifier.bleedHorizontally(GridGutter))
                 }
                 if (noMatches) {
-                    item(key = NO_MATCHES_KEY, span = { GridItemSpan(maxLineSpan) }, contentType = NO_MATCHES_KEY) {
+                    item(
+                        key = NO_MATCHES_KEY,
+                        span = { GridItemSpan(maxLineSpan) },
+                        contentType = "no_matches",
+                    ) {
                         DrinkResultsNoMatches(Modifier.testTag("my_recipes_no_matches"))
                     }
                 }
-                items(visible, key = { it.id }, contentType = { RECIPE_TYPE }) { recipe ->
+                items(visible, key = { it.id }, contentType = { "drink" }) { recipe ->
                     DrinkCard(
                         item = recipe,
                         onClick = { onRecipeClick(recipe) },
                         onToggleSaved = {},
+                        modifier = Modifier.fillMaxWidth().animateItem(),
                         posterAspectRatio = SavedDrinkCardAspectRatio,
                     )
                 }
@@ -164,11 +169,12 @@ fun MyRecipesScreen(
                 DrinkViewToggle(listView = state.listView, onToggleListView = onToggleListView)
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     when {
-                        state.loading -> DrinkResultsSkeleton(
-                            listView = state.listView,
-                            posterAspectRatio = SavedDrinkCardAspectRatio,
-                            gutter = GridGutter,
+                        state.loading && state.listView -> DrinkListSkeleton(
                             modifier = Modifier.testTag("my_recipes_loading"),
+                        )
+                        state.loading -> DrinkGridSkeleton(
+                            modifier = Modifier.testTag("my_recipes_loading"),
+                            minCellSize = GridMinCell,
                         )
                         state.error != null -> EmptyState(
                             icon = Icons.Outlined.CloudOff,
@@ -238,7 +244,7 @@ fun MyRecipesScreen(
 /** Room under the last row so the FAB doesn't cover it. */
 private val FabClearance = 148.dp
 private val GridGutter = 6.dp
+private val GridMinCell = 150.dp
 private const val HEADER_KEY = "my_recipes_header"
 private const val NO_MATCHES_KEY = "my_recipes_no_matches"
-private const val RECIPE_TYPE = "recipe"
 

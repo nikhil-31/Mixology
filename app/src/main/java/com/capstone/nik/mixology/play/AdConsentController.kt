@@ -11,6 +11,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.Executor
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -26,6 +27,9 @@ class AdConsentController @Inject constructor(
 
     private var started = false
 
+    /** Runs the ads SDK's one-off start; its thread goes away once that is done. */
+    private val adsInitializer = Executor { task -> Thread(task, "ads-init").start() }
+
     fun start(activity: Activity) {
         if (BuildConfig.DEBUG || started) return
         started = true
@@ -37,7 +41,9 @@ class AdConsentController @Inject constructor(
                 UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity) {
                     publish(consentInformation)
                     if (consentInformation.canRequestAds()) {
-                        MobileAds.initialize(appContext)
+                        // Off the main thread, as Google recommends: starting the SDK is slow.
+                        // Banners wait on canRequestAds, published above on the main thread.
+                        adsInitializer.execute { MobileAds.initialize(appContext) }
                     }
                 }
             },

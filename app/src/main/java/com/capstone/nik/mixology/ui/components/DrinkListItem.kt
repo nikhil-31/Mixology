@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,18 +37,23 @@ fun DrinkListItem(
     drink: Drink,
     onDrinkClick: (Drink) -> Unit,
     onToggleSaved: (Drink) -> Unit,
+    modifier: Modifier = Modifier,
     subtitle: String? = null,
     /** Shown under the row, lined up with the name, above the divider. */
     footer: (@Composable () -> Unit)? = null,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    Column(modifier = Modifier.fillMaxWidth()) {
+    val saveLabel = stringResource(
+        if (drink.saved) R.string.content_desc_unsave_cocktail else R.string.content_desc_save_cocktail,
+    )
+    Column(modifier = modifier.fillMaxWidth()) {
         Box {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .combinedClickable(
                     onClick = { onDrinkClick(drink) },
+                    onLongClickLabel = if (drink.isUserRecipe) null else saveLabel,
                     onLongClick = { if (!drink.isUserRecipe) menuOpen = true },
                 )
                 .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -57,8 +63,11 @@ fun DrinkListItem(
             DrinkImage(
                 url = drink.thumb,
                 modifier = Modifier
-                    .size(64.dp)
+                    .size(ThumbSize)
                     .clip(RoundedCornerShape(12.dp)),
+                // Decorative: the name is right beside it.
+                contentDescription = null,
+                size = ThumbSize,
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -81,6 +90,8 @@ fun DrinkListItem(
                 FavoriteButton(
                     saved = drink.saved,
                     onClick = { onToggleSaved(drink) },
+                    // Keeps the heart 16dp from the edge; its touch area runs into the margin.
+                    modifier = Modifier.offset(x = FavoriteButtonInset),
                 )
             } else {
                 SourceBadge(source = drink.source, sourceUrl = drink.sourceUrl)
@@ -91,17 +102,7 @@ fun DrinkListItem(
                 onDismissRequest = { menuOpen = false },
             ) {
                 DropdownMenuItem(
-                    text = {
-                        Text(
-                            stringResource(
-                                if (drink.saved) {
-                                    R.string.content_desc_unsave_cocktail
-                                } else {
-                                    R.string.content_desc_save_cocktail
-                                },
-                            ),
-                        )
-                    },
+                    text = { Text(saveLabel) },
                     onClick = {
                         menuOpen = false
                         onToggleSaved(drink)
@@ -120,3 +121,5 @@ fun DrinkListItem(
         )
     }
 }
+
+private val ThumbSize = 64.dp

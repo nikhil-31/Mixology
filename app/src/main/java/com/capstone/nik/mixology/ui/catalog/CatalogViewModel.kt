@@ -83,7 +83,7 @@ class CatalogViewModel @Inject constructor(
         viewModelScope.launch {
             if (fromUser) setState { copy(refreshing = true) }
             try {
-                // Pull to refresh asks the server even when the stored terms are recent.
+                // A pull asks the server again; opening the tab or a retry keeps a recent load.
                 repository.refreshCatalogs(force = fromUser)
                 setState { copy(loading = false, error = null) }
             } catch (e: CancellationException) {

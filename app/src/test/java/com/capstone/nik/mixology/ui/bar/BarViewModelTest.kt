@@ -379,16 +379,19 @@ class BarViewModelTest {
         )
         refreshing.state.test {
             awaitItemUntil { !it.loading }
-            val before = service.catalogListCalls
+            val ingredientsBefore = service.ingredientLoads
+            val catalogsBefore = service.catalogLoads
             refreshing.onIntent(BarIntent.Refresh)
             awaitItemUntil { it.refreshing }
             assertEquals(2, pulls)
             // Asked for while the sync is still out, and only the ingredient list.
-            assertEquals(before + 1, service.catalogListCalls)
+            assertEquals(ingredientsBefore + 1, service.ingredientLoads)
+            assertEquals(catalogsBefore, service.catalogLoads)
             release.complete(Unit)
             val done = awaitItemUntil { !it.refreshing }
             assertEquals(null, done.error)
-            assertEquals(before + 1, service.catalogListCalls)
+            assertEquals(ingredientsBefore + 1, service.ingredientLoads)
+            assertEquals(catalogsBefore, service.catalogLoads)
             cancelAndIgnoreRemainingEvents()
         }
     }

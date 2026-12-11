@@ -163,7 +163,7 @@ class SearchViewModel @Inject constructor(
         val adjusted = normalize(rawQuery)
         searchJob?.cancel()
         query.value = adjusted
-        // The last results stay on screen, under a progress bar, until the new ones arrive.
+        // The last results stay up until the new ones arrive, so typing doesn't blank the screen.
         searchText(adjusted, immediate)
     }
 

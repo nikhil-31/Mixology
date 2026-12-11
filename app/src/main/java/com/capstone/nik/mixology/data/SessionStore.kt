@@ -3,9 +3,14 @@ package com.capstone.nik.mixology.data
 import android.content.Context
 import android.content.SharedPreferences
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -26,10 +31,20 @@ data class Session(
     fun needsRefresh(now: Long = System.currentTimeMillis()): Boolean =
         expiresAtEpochMs - now < REFRESH_AHEAD_MS
 
+    /** What tells one account from another: the uid, or the email for sessions saved before the app stored it. */
+    val account: String get() = uid.ifEmpty { email }
+
+    /** The part of the session the syncs care about; see [SessionStore.account]. */
+    fun accountState(): AccountState = AccountState(account, free = access == ACCESS_FREE)
+
     private companion object {
         const val REFRESH_AHEAD_MS = 60_000L
+        const val ACCESS_FREE = "free"
     }
 }
+
+/** Who is signed in, and whether the trial has run out with no subscription (the server then refuses the syncs). */
+data class AccountState(val id: String, val free: Boolean)
 
 /** Why [SessionStore.session] is null. */
 enum class SessionEnd {
@@ -62,6 +77,17 @@ class SessionStore internal constructor(
 
     /** The signed-in session, or null once it is cleared or found expired. */
     val session: StateFlow<Session?> = _session.asStateFlow()
+
+    /**
+     * Who is signed in, or null. Unlike [session] this doesn't change when the token is
+     * renewed, so the syncs collect it to pull once per sign-in (and once more when the
+     * account gets its access back) rather than once per token. Buffered, so a collector
+     * that is busy pulling still sees a sign-out followed by a sign-in as two changes.
+     */
+    val account: Flow<AccountState?> = _session
+        .map { it?.accountState() }
+        .distinctUntilChanged()
+        .buffer(Channel.UNLIMITED)
 
     fun current(): Session? {
         val session = read()

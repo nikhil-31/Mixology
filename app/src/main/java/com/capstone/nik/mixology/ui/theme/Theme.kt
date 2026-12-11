@@ -12,7 +12,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
 private val MixologyLightColorScheme = lightColorScheme(
-    primary = MixologyRed,
+    primary = MixologyLightPrimary,
     onPrimary = Color.White,
     primaryContainer = MixologyGray,
     onPrimaryContainer = MixologyText,
@@ -20,24 +20,33 @@ private val MixologyLightColorScheme = lightColorScheme(
     onSecondary = Color.White,
     secondaryContainer = MixologyLightSecondaryContainer,
     onSecondaryContainer = MixologyLightOnSecondaryContainer,
+    tertiary = MixologyLightTertiary,
+    onTertiary = Color.White,
+    tertiaryContainer = MixologyLightTertiaryContainer,
+    onTertiaryContainer = MixologyLightOnTertiaryContainer,
     background = MixologyGray,
     onBackground = MixologyText,
     surface = Color.White,
     onSurface = MixologyText,
-    // Darker than the grey background, so chips and placeholders show on it as well as on white.
     surfaceVariant = MixologyLightSurfaceVariant,
-    onSurfaceVariant = MixologyText,
-    surfaceDim = MixologyLightSurfaceDim,
+    onSurfaceVariant = MixologyTextMuted,
+    surfaceTint = MixologyLightPrimary,
+    inverseSurface = MixologyLightInverseSurface,
+    inverseOnSurface = MixologyOnDark,
+    inversePrimary = MixologyDarkPrimary,
     surfaceBright = Color.White,
+    surfaceDim = MixologyLightSurfaceDim,
     surfaceContainerLowest = Color.White,
     surfaceContainerLow = MixologyLightSurfaceContainerLow,
     surfaceContainer = MixologyLightSurfaceContainer,
     surfaceContainerHigh = MixologyLightSurfaceContainerHigh,
     surfaceContainerHighest = MixologyLightSurfaceContainerHighest,
-    outline = MixologyHighlight,
+    outline = MixologyLightOutline,
     outlineVariant = MixologyLightOutlineVariant,
-    error = MixologyRed,
+    error = MixologyLightPrimary,
     onError = Color.White,
+    errorContainer = MixologyLightErrorContainer,
+    onErrorContainer = MixologyLightOnErrorContainer,
 )
 
 private val MixologyDarkColorScheme = darkColorScheme(
@@ -49,16 +58,24 @@ private val MixologyDarkColorScheme = darkColorScheme(
     onSecondary = MixologyDarkOnSecondary,
     secondaryContainer = MixologyDarkSecondaryContainer,
     onSecondaryContainer = MixologyDarkOnSecondaryContainer,
+    tertiary = MixologyDarkTertiary,
+    onTertiary = MixologyDarkOnTertiary,
+    tertiaryContainer = MixologyDarkTertiaryContainer,
+    onTertiaryContainer = MixologyDarkOnTertiaryContainer,
     background = MixologyDarkBackground,
     onBackground = MixologyOnDark,
     surface = MixologyDarkSurface,
     onSurface = MixologyOnDark,
     surfaceVariant = MixologyDarkSurfaceVariant,
     onSurfaceVariant = MixologyOnDarkVariant,
-    surfaceDim = MixologyDarkBackground,
+    surfaceTint = MixologyDarkPrimary,
+    inverseSurface = MixologyOnDark,
+    inverseOnSurface = MixologyLightInverseSurface,
+    inversePrimary = MixologyLightPrimary,
     surfaceBright = MixologyDarkSurfaceBright,
+    surfaceDim = MixologyDarkBackground,
     surfaceContainerLowest = MixologyDarkSurfaceContainerLowest,
-    surfaceContainerLow = MixologyDarkSurfaceContainerLow,
+    surfaceContainerLow = MixologyDarkSurface,
     surfaceContainer = MixologyDarkSurfaceContainer,
     surfaceContainerHigh = MixologyDarkSurfaceContainerHigh,
     surfaceContainerHighest = MixologyDarkSurfaceContainerHighest,
@@ -66,6 +83,8 @@ private val MixologyDarkColorScheme = darkColorScheme(
     outlineVariant = MixologyDarkOutlineVariant,
     error = MixologyDarkPrimary,
     onError = MixologyDarkOnPrimary,
+    errorContainer = MixologyDarkPrimaryContainer,
+    onErrorContainer = MixologyDarkOnPrimaryContainer,
 )
 
 @Composable
@@ -93,6 +112,7 @@ fun MixologyTheme(
     MaterialTheme(
         colorScheme = colorScheme,
         typography = MixologyTypography,
+        shapes = MixologyShapes,
         content = content,
     )
 }

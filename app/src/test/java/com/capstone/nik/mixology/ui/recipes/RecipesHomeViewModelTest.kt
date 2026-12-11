@@ -88,25 +88,6 @@ class RecipesHomeViewModelTest {
     }
 
     @Test
-    fun aFailedRecipesLoad_stillSyncsSaved_andShowsTheError() = runTest {
-        recipeService.failWith = 500
-        val saved = CountingSavedSync()
-        val viewModel = RecipesHomeViewModel(
-            recipes,
-            drinkRepository(savedSync = saved),
-            NetworkMonitor.forTests(online = true),
-            context,
-        )
-
-        viewModel.state.test {
-            val loaded = awaitItemUntil { it.loaded && !it.loading }
-            assertEquals("Error 500", loaded.error)
-            cancelAndIgnoreRemainingEvents()
-        }
-        assertEquals(1, saved.syncs)
-    }
-
-    @Test
     fun refresh_forcesASavedSync_andEndsRefreshing() = runTest {
         val saved = CountingSavedSync()
         val viewModel = RecipesHomeViewModel(

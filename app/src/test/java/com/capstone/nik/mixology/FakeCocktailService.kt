@@ -11,6 +11,7 @@ import com.capstone.nik.mixology.Network.remoteModel.CocktailDbDrink
 import com.capstone.nik.mixology.Network.remoteModel.CocktailDbResponse
 import com.capstone.nik.mixology.data.Drink
 import com.capstone.nik.mixology.repository.BarMatcher
+import kotlinx.coroutines.CompletableDeferred
 import java.net.ConnectException
 
 class FakeCocktailService : CocktailService {
@@ -39,6 +40,11 @@ class FakeCocktailService : CocktailService {
     /** Catalog lists and filters fail as if the server can't be reached while set. */
     var failWithIo = false
     val lookedUp = mutableListOf<String>()
+    /** While set, lookups by id wait for it; [lookupsInFlight] counts the ones waiting. */
+    var lookupGate: CompletableDeferred<Unit>? = null
+    var lookupsInFlight = 0
+    /** How many times one of the four catalog lists was asked for. */
+    var catalogListCalls = 0
 
     override suspend fun getAlcoholFilter(filter: String) = io { alcoholByQuery[filter] ?: alcohol }
     override suspend fun getGlassFilter(filter: String) = io { glassByQuery[filter] ?: glass }
@@ -47,14 +53,22 @@ class FakeCocktailService : CocktailService {
     override suspend fun getSearchResults(search: String) = this.search
     override suspend fun getDrinkById(id: String): CocktailDbResponse {
         lookedUp += id
+        lookupGate?.let { gate ->
+            lookupsInFlight++
+            try {
+                gate.await()
+            } finally {
+                lookupsInFlight--
+            }
+        }
         if (failLookup) error("lookup failed")
         return lookupsById[id] ?: lookup
     }
     override suspend fun getSearchByLetter(letter: String) = this.letter
-    override suspend fun listCategories(list: String) = io { categories }
-    override suspend fun listGlasses(list: String) = io { glasses }
-    override suspend fun listIngredients(list: String) = io { ingredients }
-    override suspend fun listAlcoholic(list: String) = io { alcoholic }
+    override suspend fun listCategories(list: String) = catalogList { categories }
+    override suspend fun listGlasses(list: String) = catalogList { glasses }
+    override suspend fun listIngredients(list: String) = catalogList { ingredients }
+    override suspend fun listAlcoholic(list: String) = catalogList { alcoholic }
     override suspend fun ingredients(): List<ApiIngredient> = io { barIngredients }
     override suspend fun getBarRecommendations(ingredients: List<String>): ApiBarRecommendations {
         recommendationCalls++
@@ -65,6 +79,11 @@ class FakeCocktailService : CocktailService {
             makeable = result.makeable.map { it.toApiDrink() },
             almost = result.almost.map { ApiBarAlmost(it.drink.toApiDrink(), it.missing) },
         )
+    }
+
+    private fun <T> catalogList(value: () -> T): T {
+        catalogListCalls++
+        return io(value)
     }
 
     private fun <T> io(value: () -> T): T {

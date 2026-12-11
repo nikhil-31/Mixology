@@ -19,6 +19,8 @@ import com.capstone.nik.mixology.Network.ReachabilityInterceptor
 import com.capstone.nik.mixology.Network.SessionAuthInterceptor
 import com.capstone.nik.mixology.Network.TokenRefresher
 import com.capstone.nik.mixology.data.SessionStore
+import coil.ImageLoader
+import dagger.Lazy
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -41,13 +43,26 @@ object NetworkModule {
     private const val TIMEOUT_SECONDS = 15L
     private const val CHAT_READ_TIMEOUT_MINUTES = 3L
 
+    /** Shared by every client below (and Coil), so they reuse connections and threads. */
+    @Provides
+    @Singleton
+    @BaseClient
+    fun provideBaseClient(): OkHttpClient {
+        return OkHttpClient.Builder()
+            .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .writeTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .build()
+    }
+
     @Provides
     @Singleton
     fun provideOkHttpClient(
         @ApplicationContext context: Context,
         networkMonitor: NetworkMonitor,
+        @BaseClient base: OkHttpClient,
     ): OkHttpClient {
-        val builder = OkHttpClient.Builder()
+        val builder = base.newBuilder()
             .cache(Cache(File(context.cacheDir, "http_cache"), CACHE_SIZE_BYTES))
             .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -63,8 +78,11 @@ object NetworkModule {
     @Provides
     @Singleton
     @ImageClient
-    fun provideImageClient(@ApplicationContext context: Context): OkHttpClient {
-        val builder = OkHttpClient.Builder()
+    fun provideImageClient(
+        @ApplicationContext context: Context,
+        @BaseClient base: OkHttpClient,
+    ): OkHttpClient {
+        val builder = base.newBuilder()
             .cache(Cache(File(context.cacheDir, "image_http_cache"), CACHE_SIZE_BYTES))
             .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -82,9 +100,10 @@ object NetworkModule {
         sessionStore: SessionStore,
         networkMonitor: NetworkMonitor,
         refresher: TokenRefresher,
+        @BaseClient base: OkHttpClient,
     ): OkHttpClient {
         // ChatStreamer uses this client too, so the chat stream reports reachability.
-        val builder = OkHttpClient.Builder()
+        val builder = base.newBuilder()
             .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(CHAT_READ_TIMEOUT_MINUTES, TimeUnit.MINUTES)
             .writeTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -94,6 +113,21 @@ object NetworkModule {
             builder.addInterceptor(loggingInterceptor())
         }
         return builder.build()
+    }
+
+    /**
+     * Coil's loader for drink photos (MyApplication hands it out). Its HTTP client comes
+     * from [BaseClient] rather than a pool of its own; Coil's disk cache does the caching.
+     */
+    @Provides
+    @Singleton
+    fun provideImageLoader(
+        @ApplicationContext context: Context,
+        @BaseClient base: Lazy<OkHttpClient>,
+    ): ImageLoader {
+        return ImageLoader.Builder(context)
+            .okHttpClient { base.get() }
+            .build()
     }
 
     @Provides

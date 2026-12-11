@@ -35,14 +35,14 @@ class RecipesHomeViewModel @Inject constructor(
             drinks.observeBarRecommendations().collect { recs -> setState { copy(bar = recs) } }
         }
         viewModelScope.launch {
-            networkMonitor.retries.collect { load() }
+            networkMonitor.retries.collect { load(retry = true) }
         }
         load()
     }
 
     override fun onIntent(intent: RecipesHomeIntent) {
         when (intent) {
-            RecipesHomeIntent.Retry -> load()
+            RecipesHomeIntent.Retry -> load(retry = true)
             is RecipesHomeIntent.OpenDrink -> sendEffect(RecipesHomeEffect.OpenDrink(intent.drink))
             RecipesHomeIntent.AddRecipe -> sendEffect(RecipesHomeEffect.OpenEditor)
             RecipesHomeIntent.ImportRecipe -> sendEffect(RecipesHomeEffect.OpenImport)
@@ -51,14 +51,15 @@ class RecipesHomeViewModel @Inject constructor(
         }
     }
 
-    private fun load() {
+    /** [retry]: after a failure or a reconnect, so the saved list is asked for even if it just was. */
+    private fun load(retry: Boolean = false) {
         if (currentState.loading) return
         setState { copy(loading = true, error = null) }
         viewModelScope.launch { syncBar() }
         viewModelScope.launch {
             try {
                 recipes.load()
-                drinks.syncSaved()
+                drinks.syncSaved(force = retry)
                 setState { copy(loading = false, loaded = true) }
             } catch (error: CancellationException) {
                 throw error

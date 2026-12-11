@@ -19,12 +19,17 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -233,16 +238,34 @@ class NetworkSavedSync internal constructor(
             notesById.value = mergedNotes
             merged to mergedNotes
         }
-        for (id in merged) {
-            if (id.startsWith(Drink.USER_RECIPE_PREFIX) || dao.getById(id) != null) continue
-            runCatchingLogged("Fetching saved drink $id failed") {
-                val drink = cocktails.getDrinkById(id).drinks.orEmpty().firstOrNull()?.toDrink()
-                if (drink != null) dao.saveDrink(drink.toEntity())
-            }
-        }
+        fetchMissingDrinks(merged.filterNot { it.startsWith(Drink.USER_RECIPE_PREFIX) })
         runCatchingLogged("Storing the account's saved drinks on the device failed") {
             dao.replaceSaved(merged.toList())
             noteDao.replaceAll(mergedNotes)
+        }
+    }
+
+    /**
+     * Caches the details of saved drinks this device has never seen, a few lookups at a time
+     * rather than one after another. A lookup that fails is tried again on the next pull.
+     */
+    private suspend fun fetchMissingDrinks(ids: List<String>) {
+        if (ids.isEmpty()) return
+        val cached = ids.chunked(MAX_QUERY_IDS).flatMap { dao.existingIds(it) }.toSet()
+        val missing = ids.filterNot { it in cached }
+        if (missing.isEmpty()) return
+        val permits = Semaphore(FETCH_PARALLELISM)
+        coroutineScope {
+            missing.map { id ->
+                async {
+                    permits.withPermit {
+                        runCatchingLogged("Fetching saved drink $id failed") {
+                            val drink = cocktails.getDrinkById(id).drinks.orEmpty().firstOrNull()?.toDrink()
+                            if (drink != null) dao.saveDrink(drink.toEntity())
+                        }
+                    }
+                }
+            }.awaitAll()
         }
     }
 
@@ -323,6 +346,10 @@ class NetworkSavedSync internal constructor(
         const val PREFS = "saved_sync"
         const val KEY_PENDING_SAVES = "pending_saves"
         const val KEY_PENDING_NOTES = "pending_notes"
+        /** Saved-drink lookups in flight at once on a pull. */
+        const val FETCH_PARALLELISM = 4
+        /** Below SQLite's 999 bound variables. */
+        const val MAX_QUERY_IDS = 500
         val NOTES_TYPE = object : TypeToken<Map<String, String>>() {}.type
     }
 }

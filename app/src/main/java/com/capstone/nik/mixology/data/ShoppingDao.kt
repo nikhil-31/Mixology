@@ -18,6 +18,10 @@ interface ShoppingDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(item: ShoppingItemEntity)
 
+    /** Adds several new rows in one write. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertNew(items: List<ShoppingItemEntity>)
+
     @Query("UPDATE shopping_items SET checked = :checked WHERE id = :id")
     suspend fun setChecked(id: Long, checked: Boolean)
 
@@ -35,6 +39,12 @@ interface ShoppingDao {
 
     @Query("UPDATE shopping_items SET remoteId = :remoteId WHERE id = :id AND remoteId IS NULL")
     suspend fun setRemoteId(id: Long, remoteId: Long)
+
+    /** [setRemoteId] for each row id to server id in [remoteIds], in one transaction. */
+    @Transaction
+    suspend fun setRemoteIds(remoteIds: Map<Long, Long>) {
+        remoteIds.forEach { (id, remoteId) -> setRemoteId(id, remoteId) }
+    }
 
     @Query("DELETE FROM shopping_items")
     suspend fun deleteAll()

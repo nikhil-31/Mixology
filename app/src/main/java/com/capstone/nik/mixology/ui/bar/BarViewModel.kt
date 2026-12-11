@@ -157,7 +157,7 @@ class BarViewModel @Inject constructor(
                 repository.retryBarRecommendations()
                 repository.syncBar()
                 repository.refreshBarTerms()
-                repository.refreshCatalogs()
+                repository.refreshCatalogs(force = true)
                 setState { copy(error = null) }
             } catch (e: CancellationException) {
                 throw e

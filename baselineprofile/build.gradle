@@ -1,0 +1,38 @@
+// Generates the app's baseline profile. Needs a connected device or emulator (API 28+):
+//   ./gradlew :app:generateReleaseBaselineProfile
+// See README.md in this folder.
+apply plugin: 'com.android.test'
+apply plugin: 'org.jetbrains.kotlin.android'
+apply plugin: 'androidx.baselineprofile'
+
+android {
+    namespace 'com.capstone.nik.mixology.baselineprofile'
+    compileSdk 36
+
+    defaultConfig {
+        minSdkVersion 28
+        targetSdkVersion 36
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    targetProjectPath = ':app'
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+baselineProfile {
+    useConnectedDevices true
+}
+
+dependencies {
+    implementation libs.androidx.test.ext.junit
+    implementation libs.androidx.test.runner
+    implementation libs.androidx.uiautomator
+    implementation libs.androidx.benchmark.macro.junit4
+}

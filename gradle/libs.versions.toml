@@ -1,10 +1,12 @@
 [versions]
 activityCompose = "1.9.3"
 appcompat = "1.7.0"
+benchmark = "1.3.4"
 coil = "2.7.0"
 exifinterface = "1.3.7"
 composeBom = "2024.12.01"
 coreKtx = "1.15.0"
+coreSplashscreen = "1.0.1"
 dagger = "2.53.1"
 hiltNavigationCompose = "1.2.0"
 okhttp = "4.12.0"
@@ -17,6 +19,7 @@ lifecycleLivedataKtx = "2.8.7"
 material = "1.12.0"
 navigationCompose = "2.8.5"
 playAppUpdate = "2.1.0"
+profileinstaller = "1.4.1"
 playReview = "2.0.2"
 playServicesAds = "23.6.0"
 userMessagingPlatform = "3.2.0"
@@ -29,6 +32,7 @@ androidxTestExtJunit = "1.2.1"
 androidxTestCore = "1.6.1"
 androidxTestRunner = "1.6.2"
 androidxTestRules = "1.6.1"
+uiautomator = "2.3.0"
 robolectric = "4.14.1"
 kotlinxCoroutines = "1.9.0"
 turbine = "1.2.0"
@@ -48,6 +52,7 @@ compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeB
 compose-material-icons-extended = { module = "androidx.compose.material:material-icons-extended" }
 compose-material3 = { module = "androidx.compose.material3:material3" }
 compose-material3-window-size = { module = "androidx.compose.material3:material3-window-size-class" }
+compose-material3-adaptive-navigation-suite = { module = "androidx.compose.material3:material3-adaptive-navigation-suite" }
 compose-ui = { module = "androidx.compose.ui:ui" }
 compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
 compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
@@ -56,6 +61,8 @@ compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
 converter-gson = { module = "com.squareup.retrofit2:converter-gson", version.ref = "retrofit" }
 kotlin-compose-compiler = { module = "org.jetbrains.kotlin:compose-compiler-gradle-plugin", version.ref = "kotlinGradlePlugin" }
 core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
+core-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "coreSplashscreen" }
+profileinstaller = { module = "androidx.profileinstaller:profileinstaller", version.ref = "profileinstaller" }
 hilt-android = { module = "com.google.dagger:hilt-android", version.ref = "dagger" }
 hilt-compiler = { module = "com.google.dagger:hilt-compiler", version.ref = "dagger" }
 hilt-android-gradle-plugin = { module = "com.google.dagger:hilt-android-gradle-plugin", version.ref = "dagger" }
@@ -90,6 +97,9 @@ androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "a
 androidx-test-core = { module = "androidx.test:core-ktx", version.ref = "androidxTestCore" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }
 androidx-test-rules = { module = "androidx.test:rules", version.ref = "androidxTestRules" }
+androidx-uiautomator = { module = "androidx.test.uiautomator:uiautomator", version.ref = "uiautomator" }
+androidx-benchmark-macro-junit4 = { module = "androidx.benchmark:benchmark-macro-junit4", version.ref = "benchmark" }
+androidx-baselineprofile-gradle-plugin = { module = "androidx.benchmark:benchmark-baseline-profile-gradle-plugin", version.ref = "benchmark" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "kotlinxCoroutines" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlinxCoroutines" }

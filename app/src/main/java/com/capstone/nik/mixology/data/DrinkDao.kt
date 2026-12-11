@@ -47,6 +47,10 @@ interface DrinkDao {
     @Query("SELECT * FROM drinks WHERE id = :id")
     suspend fun getById(id: String): DrinkEntity?
 
+    /** Which of [ids] have a cached row. */
+    @Query("SELECT id FROM drinks WHERE id IN (:ids)")
+    suspend fun existingIds(ids: List<String>): List<String>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertDrinks(drinks: List<DrinkEntity>)
 
@@ -222,4 +226,13 @@ interface DrinkDao {
             insertCatalogTerms(names.map { CatalogTermEntity(kind, it) })
         }
     }
+
+    /** Swaps in every list in [terms] (by kind) in one transaction, so screens redraw once. */
+    @Transaction
+    suspend fun replaceCatalogs(terms: Map<String, List<String>>) {
+        terms.forEach { (kind, names) -> replaceCatalog(kind, names) }
+    }
+
+    @Query("SELECT EXISTS(SELECT 1 FROM catalog_terms)")
+    suspend fun hasCatalogTerms(): Boolean
 }

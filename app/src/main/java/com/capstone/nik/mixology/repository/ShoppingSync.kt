@@ -167,10 +167,12 @@ class NetworkShoppingSync internal constructor(
         if (!dao.replaceAll(sent, merged)) {
             // Edited while the PUT was out: keep those edits (their own push is
             // queued) and only note the ids the server gave.
-            merged.forEach { row ->
-                val remoteId = row.remoteId
-                if (row.id != 0L && remoteId != null) dao.setRemoteId(row.id, remoteId)
-            }
+            dao.setRemoteIds(
+                merged.mapNotNull { row ->
+                    val remoteId = row.remoteId
+                    if (row.id != 0L && remoteId != null) row.id to remoteId else null
+                }.toMap(),
+            )
         }
         return true
     }

@@ -135,6 +135,34 @@ class SavedSyncTest {
     }
 
     @Test
+    fun missingDrinksAreLookedUpAFewAtATimeAndCachedOnesAreSkipped() = runTest {
+        cache("cached")
+        val missing = (1..6).map { "remote$it" }
+        service.saved += missing + "cached" + "${Drink.USER_RECIPE_PREFIX}mine"
+        cocktails.lookupsById = missing.associateWith { id ->
+            CocktailDbResponse(listOf(cocktailDrink(id, id.uppercase())))
+        }
+        val gate = CompletableDeferred<Unit>()
+        cocktails.lookupGate = gate
+
+        newSync()
+        runCurrent()
+
+        // Four lookups out at once, not six, and none for the cached drink or the user's recipe.
+        assertEquals(4, cocktails.lookupsInFlight)
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(missing.toSet(), cocktails.lookedUp.toSet())
+        assertEquals(missing.size, cocktails.lookedUp.size)
+        missing.forEach { id ->
+            val row = database.drinkDao().getById(id)
+            assertEquals(id.uppercase(), row?.name)
+            assertTrue(row!!.saved)
+        }
+    }
+
+    @Test
     fun theDevicesCopyShowsUntilThePullReplacesIt_andIsNeverUploaded() = runTest {
         cache("old", saved = true)
         val gate = CompletableDeferred<Unit>()

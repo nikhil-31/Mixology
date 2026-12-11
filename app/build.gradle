@@ -3,6 +3,7 @@ apply plugin: 'org.jetbrains.kotlin.android'
 apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 apply plugin: 'kotlin-kapt'
 apply plugin: 'dagger.hilt.android.plugin'
+apply plugin: 'androidx.baselineprofile'
 
 def loadKeystoreProperties(String fileName) {
     def file = rootProject.file(fileName)
@@ -80,7 +81,7 @@ android {
         release {
             minifyEnabled true
             shrinkResources true
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (keystoreProperties != null) {
                 signingConfig signingConfigs.config
             }
@@ -146,6 +147,7 @@ dependencies {
     implementation libs.compose.ui.tooling.preview
     implementation libs.compose.material3
     implementation libs.compose.material3.window.size
+    implementation libs.compose.material3.adaptive.navigation.suite
     implementation libs.compose.material.icons.extended
     implementation libs.navigation.compose
     implementation libs.coil.compose
@@ -168,6 +170,11 @@ dependencies {
     implementation libs.hilt.android
     implementation libs.hilt.navigation.compose
     implementation libs.core.ktx
+    implementation libs.core.splashscreen
+    // Installs a baseline profile (app/src/main/baseline-prof.txt, once generated) at install time.
+    implementation libs.profileinstaller
+    // Generates app/src/release/generated/baselineProfiles on a device; see baselineprofile/README.md.
+    baselineProfile project(':baselineprofile')
 
     kapt libs.hilt.compiler
 

@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.capstone.nik.mixology.FakeCocktailService
 import com.capstone.nik.mixology.MainDispatcherRule
 import com.capstone.nik.mixology.Network.remoteModel.CocktailDbResponse
+import com.capstone.nik.mixology.catalog
 import com.capstone.nik.mixology.cocktailDrink
 import com.capstone.nik.mixology.data.Drink
 import com.capstone.nik.mixology.data.DrinkFilter
@@ -30,7 +31,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.junit.Assert.fail
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
@@ -435,4 +438,139 @@ class DrinkRepositoryTest {
         assertTrue(moved.none { it.id == "2" })
     }
 
+    @Test
+    fun refreshCatalogs_keepsTheTermsInRoomAndSkipsTheServerWhileFresh() = runTest {
+        var clock = 1_000L
+        repository.now = { clock }
+        service.ingredients = catalog("Vodka", "Gin", "Gin")
+        service.glasses = catalog("Coupe")
+
+        repository.refreshCatalogs()
+        assertEquals(4, service.catalogListCalls)
+        assertEquals(listOf("Gin", "Vodka"), repository.observeCatalog(FilterKind.INGREDIENT).first())
+        assertEquals(listOf("Coupe"), repository.observeCatalog(FilterKind.GLASS).first())
+
+        // A new repository (the next launch) reads them from Room without asking.
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val next = DrinkRepository(database.drinkDao(), database.shoppingDao(), database.barDao(), service, context)
+        next.now = { clock }
+        assertEquals(listOf("Gin", "Vodka"), next.observeCatalog(FilterKind.INGREDIENT).first())
+        next.refreshCatalogs()
+        assertEquals(4, service.catalogListCalls)
+
+        // Pull to refresh asks anyway.
+        service.ingredients = catalog("Rum")
+        next.refreshCatalogs(force = true)
+        assertEquals(8, service.catalogListCalls)
+        assertEquals(listOf("Rum"), next.observeCatalog(FilterKind.INGREDIENT).first())
+
+        // Once the stored terms are a day old they are loaded again.
+        clock += DrinkRepository.CATALOG_TTL_MS
+        next.refreshCatalogs()
+        assertEquals(12, service.catalogListCalls)
+    }
+
+    @Test
+    fun refreshCatalogs_failureKeepsTheStoredTerms() = runTest {
+        var clock = 1_000L
+        repository.now = { clock }
+        service.ingredients = catalog("Gin")
+        repository.refreshCatalogs()
+
+        clock += DrinkRepository.CATALOG_TTL_MS
+        service.failWithIo = true
+        try {
+            repository.refreshCatalogs()
+            fail("expected the refresh to fail")
+        } catch (expected: java.net.ConnectException) {
+        }
+        assertEquals(listOf("Gin"), repository.observeCatalog(FilterKind.INGREDIENT).first())
+
+        // Still stale, so the next call tries again.
+        service.failWithIo = false
+        val before = service.catalogListCalls
+        repository.refreshCatalogs()
+        assertEquals(before + 4, service.catalogListCalls)
+    }
+
+    @Test
+    fun syncSaved_isThrottledAndRedrawsTheWidgetOnlyWhenTheListChanged() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val ids = MutableStateFlow(setOf("11007"))
+        var remote = setOf("11007")
+        var syncs = 0
+        val savedSync = object : SavedSync {
+            override val savedIds: StateFlow<Set<String>> = ids
+            override val notes: StateFlow<Map<String, String>> = MutableStateFlow(emptyMap())
+            override fun push(id: String, saved: Boolean) = Unit
+            override fun pushNotes(id: String, notes: String) = Unit
+            override suspend fun sync() {
+                syncs++
+                ids.value = remote
+            }
+        }
+        var clock = 1_000L
+        val repo = DrinkRepository(
+            database.drinkDao(),
+            database.shoppingDao(),
+            database.barDao(),
+            service,
+            context,
+            savedSync = savedSync,
+        )
+        repo.now = { clock }
+        fun widgetBroadcasts() = shadowOf(context).broadcastIntents
+            .count { it.action == DrinkRepository.ACTION_DATABASE_UPDATED }
+
+        repo.syncSaved()
+        assertEquals(1, syncs)
+        assertEquals(0, widgetBroadcasts())
+
+        // Opening another screen straight after doesn't ask again.
+        clock += 1_000
+        remote = setOf("11007", "11000")
+        repo.syncSaved()
+        assertEquals(1, syncs)
+
+        repo.syncSaved(force = true)
+        assertEquals(2, syncs)
+        assertEquals(1, widgetBroadcasts())
+
+        clock += DrinkRepository.SAVED_SYNC_THROTTLE_MS
+        repo.syncSaved()
+        assertEquals(3, syncs)
+        assertEquals(1, widgetBroadcasts())
+    }
+
+    @Test
+    fun widgetReadOfAnEmptySavedList_asksTheServerAtMostOncePerThrottle() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        var syncs = 0
+        val savedSync = object : SavedSync {
+            override val savedIds: StateFlow<Set<String>> = MutableStateFlow(emptySet())
+            override val notes: StateFlow<Map<String, String>> = MutableStateFlow(emptyMap())
+            override fun push(id: String, saved: Boolean) = Unit
+            override fun pushNotes(id: String, notes: String) = Unit
+            override suspend fun sync() {
+                syncs++
+            }
+        }
+        var clock = 1_000L
+        val repo = DrinkRepository(
+            database.drinkDao(),
+            database.shoppingDao(),
+            database.barDao(),
+            service,
+            context,
+            savedSync = savedSync,
+        )
+        repo.now = { clock }
+
+        assertTrue(repo.getSavedSync().isEmpty())
+        assertTrue(repo.getSavedSync().isEmpty())
+        assertEquals(1, syncs)
+        clock += DrinkRepository.SAVED_SYNC_THROTTLE_MS
+        repo.getSavedSync()
+        assertEquals(2, syncs)
+    }
 }

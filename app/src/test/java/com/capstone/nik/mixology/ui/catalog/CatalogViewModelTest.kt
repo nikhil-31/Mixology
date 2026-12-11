@@ -36,6 +36,8 @@ class CatalogViewModelTest {
     val mainDispatcherRule = MainDispatcherRule()
 
     private lateinit var database: MixologyDatabase
+    /** Databases for view models made inside a test; see [freshDatabase]. */
+    private val extraDatabases = mutableListOf<MixologyDatabase>()
     private val service = FakeCocktailService()
     private lateinit var viewModel: CatalogViewModel
 
@@ -64,6 +66,19 @@ class CatalogViewModelTest {
     @After
     fun tearDown() {
         database.close()
+        extraDatabases.forEach { it.close() }
+    }
+
+    /**
+     * An empty database for a second view model, so it loads the catalog from [service]
+     * rather than finding the terms that [setUp]'s view model stored.
+     */
+    private fun freshDatabase(): MixologyDatabase {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        return Room.inMemoryDatabaseBuilder(context, MixologyDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+            .also { extraDatabases += it }
     }
 
     @Test
@@ -79,6 +94,7 @@ class CatalogViewModelTest {
     fun queryChanged_filtersTermsAcrossMultipleSearches() = runTest {
         val context = ApplicationProvider.getApplicationContext<Application>()
         service.ingredients = catalog("Tequila", "Rum", "Vodka")
+        val database = freshDatabase()
         viewModel = CatalogViewModel(
             DrinkRepository(
                 database.drinkDao(),
@@ -171,6 +187,7 @@ class CatalogViewModelTest {
 
     private fun catalogViewModel(monitor: NetworkMonitor): CatalogViewModel {
         val context = ApplicationProvider.getApplicationContext<Application>()
+        val database = freshDatabase()
         return CatalogViewModel(
             DrinkRepository(
                 database.drinkDao(),

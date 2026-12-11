@@ -8,8 +8,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
+import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
-import java.util.concurrent.Executors
 
 @Database(
     entities = [
@@ -181,7 +181,8 @@ abstract class MixologyDatabase : RoomDatabase() {
                     .build()
                     .also { created ->
                         instance = created
-                        Executors.newSingleThreadExecutor().execute {
+                        // A thread that ends with the import; an executor's would wait for more work forever.
+                        thread(name = "legacy-saved-import", isDaemon = true) {
                             importLegacySavedDrinks(appContext, created.drinkDao())
                         }
                     }

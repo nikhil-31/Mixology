@@ -1,13 +1,6 @@
 package com.capstone.nik.mixology.ui.components
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -38,6 +31,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.capstone.nik.mixology.R
 import com.capstone.nik.mixology.repository.BarMatcher
@@ -89,7 +84,8 @@ fun DrinkRecipeBody(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 12.dp, top = 24.dp),
+                // The heart's 48dp touch area reaches 4dp past the 40dp icon on each side.
+                .padding(start = 20.dp, end = 8.dp, top = 24.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -117,7 +113,15 @@ fun DrinkRecipeBody(
         // Ingredients first: you gather before you mix.
         if (ingredients.isNotEmpty()) {
             RecipeSectionTitle(stringResource(R.string.detail_screen_ingredients))
-            val haveCount = if (inBar.isEmpty()) 0 else ingredients.count { BarMatcher.inBar(it.ingredient, inBar) }
+            // Matched once per recipe and bar, not twice per ingredient on every recomposition.
+            val owned = remember(ingredients, inBar) {
+                if (inBar.isEmpty()) {
+                    List(ingredients.size) { false }
+                } else {
+                    ingredients.map { BarMatcher.inBar(it.ingredient, inBar) }
+                }
+            }
+            val haveCount = remember(owned) { owned.count { it } }
             if (haveCount > 0) {
                 Text(
                     text = pluralStringResource(
@@ -145,7 +149,7 @@ fun DrinkRecipeBody(
                             color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
                         )
                     }
-                    IngredientRow(item, inBar = inBar.isNotEmpty() && BarMatcher.inBar(item.ingredient, inBar))
+                    IngredientRow(item, inBar = owned.getOrElse(index) { false })
                 }
             }
         }
@@ -172,28 +176,16 @@ fun rememberDrinkHeroViewportHeight(): Dp {
 /** Placeholder for the recipe while it loads: chips, ingredient rows and a few lines of text. */
 @Composable
 fun RecipeSkeleton(modifier: Modifier = Modifier) {
-    val pulse by rememberInfiniteTransition(label = "skeleton").animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.75f,
-        animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse),
-        label = "skeletonAlpha",
-    )
-    val color = MaterialTheme.colorScheme.surfaceVariant
     @Composable
     fun Bar(width: Dp, height: Dp, shape: Dp = 8.dp) {
-        Box(
-            Modifier
-                .size(width, height)
-                .graphicsLayer { alpha = pulse }
-                .clip(RoundedCornerShape(shape))
-                .background(color),
-        )
+        SkeletonBlock(Modifier.size(width, height), RoundedCornerShape(shape))
     }
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp)
-            .testTag("detail_skeleton"),
+            .testTag("detail_skeleton")
+            .skeletonPulse(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -248,7 +240,9 @@ fun DrinkHeroImage(
 internal fun RecipeSectionTitle(text: String) {
     Text(
         text = text.uppercase(Locale.getDefault()),
-        modifier = Modifier.padding(start = 20.dp, top = 24.dp, bottom = 8.dp),
+        modifier = Modifier
+            .padding(start = 20.dp, top = 24.dp, bottom = 8.dp)
+            .semantics { heading() },
         style = MixologySectionTitle,
         color = MaterialTheme.colorScheme.onSurface,
     )

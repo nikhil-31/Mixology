@@ -27,7 +27,7 @@ import kotlin.coroutines.resume
 /** Google Play Billing (Play Billing Library 8). */
 @Singleton
 class PlayStoreBilling @Inject constructor(
-    @ApplicationContext context: Context,
+    @ApplicationContext private val appContext: Context,
 ) : StoreBilling {
 
     private val updates = MutableSharedFlow<StorePurchase>(extraBufferCapacity = 8)
@@ -36,11 +36,14 @@ class PlayStoreBilling @Inject constructor(
     private var pendingFlow: CompletableDeferred<PurchaseOutcome>? = null
     private val details = mutableMapOf<String, ProductDetails>()
 
-    private val client: BillingClient = BillingClient.newBuilder(context)
-        .setListener { result, purchases -> onPurchasesUpdated(result, purchases.orEmpty()) }
-        .enablePendingPurchases(PendingPurchasesParams.newBuilder().enableOneTimeProducts().enablePrepaidPlans().build())
-        .enableAutoServiceReconnection()
-        .build()
+    // Built on first use: the store is only talked to from the paywall and when restoring.
+    private val client: BillingClient by lazy {
+        BillingClient.newBuilder(appContext)
+            .setListener { result, purchases -> onPurchasesUpdated(result, purchases.orEmpty()) }
+            .enablePendingPurchases(PendingPurchasesParams.newBuilder().enableOneTimeProducts().enablePrepaidPlans().build())
+            .enableAutoServiceReconnection()
+            .build()
+    }
 
     override suspend fun plans(productIds: List<String>): List<StorePlan> {
         connect()

@@ -49,7 +49,8 @@ class ShoppingViewModel @Inject constructor(
     private var requestedRecipes = false
 
     init {
-        viewModelScope.launch { repository.syncShopping() }
+        // The sign-in sync may still be on its way as the screen opens; one answer serves both.
+        viewModelScope.launch { repository.syncShopping(fresh = false) }
         // Retry, or the server answering again: pick up what changed on the account meanwhile.
         viewModelScope.launch {
             networkMonitor.retries.collect { repository.syncShopping() }
@@ -88,7 +89,7 @@ class ShoppingViewModel @Inject constructor(
             }
             is ShoppingIntent.ToggleCombined -> viewModelScope.launch {
                 val checked = !intent.row.checked
-                intent.row.items.forEach { repository.setShoppingChecked(it.id, checked) }
+                repository.setShoppingItemsChecked(intent.row.items.map { it.id }, checked)
             }
             is ShoppingIntent.Remove -> removeItems(listOf(intent.item), R.plurals.shopping_removed_items)
             is ShoppingIntent.RemoveCombined -> removeItems(intent.row.items, R.plurals.shopping_removed_items)
@@ -157,9 +158,8 @@ class ShoppingViewModel @Inject constructor(
                 removeItems(currentState.items.filter { it.id in owned }, R.plurals.shopping_removed_items)
             }
             is ShoppingIntent.CheckDrink -> viewModelScope.launch {
-                currentState.items
-                    .filter { it.drinkId == intent.drinkId && !it.checked }
-                    .forEach { repository.setShoppingChecked(it.id, true) }
+                val unchecked = currentState.items.filter { it.drinkId == intent.drinkId && !it.checked }
+                repository.setShoppingItemsChecked(unchecked.map { it.id }, checked = true)
             }
             ShoppingIntent.Refresh -> viewModelScope.launch {
                 setState { copy(refreshing = true) }
@@ -207,7 +207,7 @@ class ShoppingViewModel @Inject constructor(
         )
         finishJob = viewModelScope.launch {
             added.forEach { repository.addToBar(it) }
-            removed.forEach { repository.removeShoppingItem(it.id) }
+            repository.removeShoppingItems(removed.map { it.id })
         }
     }
 
@@ -235,7 +235,7 @@ class ShoppingViewModel @Inject constructor(
     private fun removeItems(items: List<ShoppingItemEntity>, messageRes: Int) {
         if (items.isEmpty()) return
         remember(items, messageRes)
-        viewModelScope.launch { items.forEach { repository.removeShoppingItem(it.id) } }
+        viewModelScope.launch { repository.removeShoppingItems(items.map { it.id }) }
     }
 
     private fun remember(items: List<ShoppingItemEntity>, messageRes: Int) {

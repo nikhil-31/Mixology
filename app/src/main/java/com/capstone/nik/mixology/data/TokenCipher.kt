@@ -22,11 +22,16 @@ interface TokenCipher {
 /** AES-GCM with a key that stays inside the Android Keystore and never leaves the device. */
 class KeystoreTokenCipher : TokenCipher {
 
+    /** The keystore's key once it has been looked up, so each token doesn't load the keystore again. */
+    private var cachedKey: SecretKey? = null
+
     @Synchronized
     override fun seal(plain: String): String? = try {
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        Base64.encodeToString(cipher.iv + cipher.doFinal(plain.toByteArray()), Base64.NO_WRAP)
+        withKey { key ->
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            Base64.encodeToString(cipher.iv + cipher.doFinal(plain.toByteArray()), Base64.NO_WRAP)
+        }
     } catch (error: Exception) {
         recordCrash(error, "Token keystore unavailable; storing the session unsealed")
         null
@@ -35,12 +40,29 @@ class KeystoreTokenCipher : TokenCipher {
     @Synchronized
     override fun open(sealed: String): String? = try {
         val bytes = Base64.decode(sealed, Base64.NO_WRAP)
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, bytes, 0, IV_BYTES))
-        String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES))
+        withKey { key ->
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, bytes, 0, IV_BYTES))
+            String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES))
+        }
     } catch (error: Exception) {
         recordCrash(error, "Stored session token could not be opened")
         null
+    }
+
+    /**
+     * Runs [block] with the cached key. A key the keystore has since dropped or invalidated
+     * fails when used, in more than one way across Android versions, so after any failure the
+     * key is looked up again, or made anew, and [block] tried once more.
+     */
+    private fun <T> withKey(block: (SecretKey) -> T): T {
+        val cached = cachedKey ?: return block(key().also { cachedKey = it })
+        return try {
+            block(cached)
+        } catch (error: Exception) {
+            cachedKey = null
+            block(key().also { cachedKey = it })
+        }
     }
 
     private fun key(): SecretKey {

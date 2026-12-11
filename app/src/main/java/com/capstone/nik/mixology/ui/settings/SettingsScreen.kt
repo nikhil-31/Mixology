@@ -52,6 +52,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -439,7 +441,9 @@ fun SettingsScreen(
 private fun SettingsSectionTitle(text: String) {
     Text(
         text = text.uppercase(Locale.getDefault()),
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 4.dp),
+        modifier = Modifier
+            .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 4.dp)
+            .semantics { heading() },
         style = MixologySectionTitle,
         color = MaterialTheme.colorScheme.primary,
     )

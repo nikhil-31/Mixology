@@ -100,6 +100,21 @@ class SearchViewModelTest {
     }
 
     @Test
+    fun search_keepsTheLastResultsWhileTheNextQueryLoads() = runTest(dispatcher) {
+        seedRecipe("1", "Mojito")
+        viewModel.onIntent(SearchIntent.Search("mo"))
+        advanceUntilIdle()
+        assertEquals(listOf("Mojito"), viewModel.state.value.results.map { it.name })
+
+        viewModel.onIntent(SearchIntent.Search("moj"))
+        runCurrent()
+        assertTrue(viewModel.state.value.loading)
+        assertEquals(listOf("Mojito"), viewModel.state.value.results.map { it.name })
+        advanceUntilIdle()
+        assertTrue(!viewModel.state.value.loading)
+    }
+
+    @Test
     fun ingredientSearch_returnsApiMatches() = runTest(dispatcher) {
         seedRecipe("3", "Bloody Mary", ingredient = "Vodka")
         viewModel.onIntent(SearchIntent.Search("Vodka", SearchMode.INGREDIENT, commit = true))

@@ -45,6 +45,13 @@ interface BarSync {
     /** Replaces the local bar with the account's, keeping changes the server has not seen yet. */
     suspend fun pull()
 
+    /**
+     * [pull]; with [fresh] false, a pull already on its way is waited for instead of
+     * starting another. Only for callers that don't know of a change that pull may have
+     * missed: after something else changed the account's bar (Ada, say), call [pull].
+     */
+    suspend fun pull(fresh: Boolean) = pull()
+
     companion object {
         private val NO_RECOMMENDATIONS: StateFlow<BarRecommendations?> = MutableStateFlow(null)
 
@@ -80,6 +87,7 @@ class NetworkBarSync internal constructor(
     )
 
     private val lock = Mutex()
+    private val runs = SharedRun<Unit>(scope)
     /**
      * Adds and removes the server has not acknowledged yet, keyed by lowercase name.
      * Mirrored in [prefs], so an edit made offline survives the process dying.
@@ -94,11 +102,12 @@ class NetworkBarSync internal constructor(
     init {
         scope.launch {
             // Signing in (or starting signed in) brings the account's bar down;
-            // signing out forgets the account's recommendations.
-            sessionStore.session.collect { session ->
-                if (session != null) {
-                    pull()
+            // signing out forgets the account's recommendations. A renewed token is neither.
+            sessionStore.account.collect { account ->
+                if (account != null) {
+                    pull(fresh = false)
                 } else {
+                    runs.forget()
                     latest.value = null
                     // Signed out: the account's unsent edits go with it. An expired
                     // session keeps them for when the same account signs back in.
@@ -121,15 +130,29 @@ class NetworkBarSync internal constructor(
         }
     }
 
-    override suspend fun pull() {
+    override suspend fun pull() = pull(fresh = true)
+
+    override suspend fun pull(fresh: Boolean) {
         val session = sessionStore.current() ?: return
-        lock.withLock {
-            runCatchingNetwork { pull(session) }
+        runs.run(session.accountState(), join = !fresh) {
+            lock.withLock {
+                runCatchingNetwork { pull(session) }
+            }
         }
     }
 
     private suspend fun pull(session: Session) {
-        pendingChanges().forEach { send(it) }
+        pendingChanges().forEach { change ->
+            try {
+                send(change)
+            } catch (error: HttpException) {
+                if (!isRefusal(error.code())) throw error
+                // The server said no. Dropping the edit keeps it from failing every sync
+                // from now on; the pull below then shows what the server holds.
+                Log.w(TAG, "Bar edit refused, dropping it", error)
+                settle(change)
+            }
+        }
         var state = service.bar()
         var remote = state.ingredients
         val local = dao.getAll().map { it.name }
@@ -200,6 +223,13 @@ class NetworkBarSync internal constructor(
                 null
             }
         }
+        settle(change)
+        // A 404 carries no bar, so ask for it to keep recommendations current.
+        publish(state ?: if (pendingChanges().isEmpty()) service.bar() else return)
+    }
+
+    /** Forgets [change] once answered, unless a newer edit to the same name replaced it. */
+    private fun settle(change: Change) {
         synchronized(pending) {
             val key = change.name.lowercase()
             if (pending[key] == change) {
@@ -207,9 +237,13 @@ class NetworkBarSync internal constructor(
                 persistPending()
             }
         }
-        // A 404 carries no bar, so ask for it to keep recommendations current.
-        publish(state ?: if (pendingChanges().isEmpty()) service.bar() else return)
     }
+
+    /**
+     * The server heard the edit and said no. Busy (429), timed out (408), signed out (401)
+     * and update required (426) are worth sending again.
+     */
+    private fun isRefusal(code: Int): Boolean = code in 400..499 && code !in setOf(401, 408, 426, 429)
 
     /**
      * Takes the server's recommendations, unless more edits are still on their way

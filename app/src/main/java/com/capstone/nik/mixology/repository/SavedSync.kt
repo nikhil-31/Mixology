@@ -2,10 +2,12 @@ package com.capstone.nik.mixology.repository
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
 import android.util.Log
 import com.capstone.nik.mixology.Network.CocktailService
 import com.capstone.nik.mixology.Network.NoteBody
 import com.capstone.nik.mixology.Network.SavedService
+import com.capstone.nik.mixology.data.AccountState
 import com.capstone.nik.mixology.data.Drink
 import com.capstone.nik.mixology.data.DrinkDao
 import com.capstone.nik.mixology.data.DrinkNoteDao
@@ -19,12 +21,17 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -53,6 +60,16 @@ interface SavedSync {
 
     /** Replaces [savedIds] and [notes] with the account's state from the server. */
     suspend fun sync()
+
+    /**
+     * [sync], unless one finished less than [maxAgeMillis] ago and nothing here is waiting
+     * to be sent. For callers that only want the lists reasonably current, such as a
+     * screen opening; a refresh the user asked for calls [sync].
+     */
+    suspend fun sync(maxAgeMillis: Long) = sync()
+
+    /** Whether a [sync] has brought the account's state down since the app started. */
+    val synced: Boolean get() = false
 
     companion object {
         /**
@@ -95,6 +112,8 @@ class NetworkSavedSync internal constructor(
     private val sessionStore: SessionStore,
     private val prefs: SharedPreferences,
     private val scope: CoroutineScope,
+    /** A clock that only goes forward, for [sync]'s age check. */
+    private val now: () -> Long = SystemClock::elapsedRealtime,
 ) : SavedSync {
 
     @Inject
@@ -115,8 +134,18 @@ class NetworkSavedSync internal constructor(
         CoroutineScope(SupervisorJob() + Dispatchers.IO),
     )
 
+    /** Held while talking to the saved service, so pushes and pulls reach it one at a time. */
     private val lock = Mutex()
+    private val runs = SharedRun<Unit>(scope)
     private val gson = Gson()
+
+    /** Who the last pull that worked was for, and when by [now]; null until one has, or once signed out. */
+    @Volatile
+    private var lastPull: Pair<AccountState, Long>? = null
+    override val synced: Boolean get() = lastPull != null
+
+    /** Saved drinks whose details a pull is fetching right now; guarded by the [pending] monitor. */
+    private val backfilling = mutableSetOf<String>()
 
     /**
      * Saves and unsaves the server has not acknowledged yet, by drink id; mirrored
@@ -151,12 +180,14 @@ class NetworkSavedSync internal constructor(
             loaded.complete(Unit)
             // Signing in (or starting signed in) brings the account's list down;
             // signing out forgets it. An expired session keeps everything for
-            // when the same account signs back in.
-            sessionStore.session.collect { session ->
-                if (session != null) {
+            // when the same account signs back in. A renewed token is neither.
+            sessionStore.account.collect { account ->
+                if (account != null) {
                     sync()
-                } else if (sessionStore.signedOut()) {
-                    forgetAccount()
+                } else {
+                    runs.forget()
+                    lastPull = null
+                    if (sessionStore.signedOut()) forgetAccount()
                 }
             }
         }
@@ -212,37 +243,102 @@ class NetworkSavedSync internal constructor(
         }
     }
 
-    override suspend fun sync() {
+    override suspend fun sync() = sync(maxAgeMillis = 0)
+
+    override suspend fun sync(maxAgeMillis: Long) {
         loaded.await()
-        if (sessionStore.current() == null) return
-        lock.withLock {
-            runCatchingLogged("Saved drinks and notes sync failed") { pull() }
+        val account = sessionStore.current()?.accountState() ?: return
+        if (maxAgeMillis > 0 && pulledWithin(maxAgeMillis, account)) return
+        // Changes made here send themselves and are laid over whatever a pull brings, so a
+        // pull already on its way serves as well as a new one; nothing but this class
+        // changes the account's saved list behind its back. An edit that failed to send
+        // needs a pull of its own, which sends it first.
+        val join = synchronized(pending) { pending.isEmpty() && pendingNotes.isEmpty() }
+        runs.run(account, join) {
+            runCatchingLogged("Saved drinks and notes sync failed") { pull(account) }
         }
     }
 
-    private suspend fun pull() {
-        synchronized(pending) { pending.toMap() }.forEach { (id, saved) -> send(id, saved) }
-        synchronized(pending) { pendingNotes.toMap() }.forEach { (id, text) -> sendNotes(id, text) }
-        val dto = service.sync()
-        val remote = dto.saved.toSet()
-        val remoteNotes = dto.notes.filterValues { it.isNotBlank() }
-        val (merged, mergedNotes) = synchronized(pending) {
-            val merged = pending.entries.fold(remote) { set, (id, saved) -> set.with(id, saved) }
-            val mergedNotes = pendingNotes.entries.fold(remoteNotes) { map, (id, text) -> map.withNote(id, text) }
-            ids.value = merged
-            notesById.value = mergedNotes
-            merged to mergedNotes
-        }
-        for (id in merged) {
-            if (id.startsWith(Drink.USER_RECIPE_PREFIX) || dao.getById(id) != null) continue
-            runCatchingLogged("Fetching saved drink $id failed") {
-                val drink = cocktails.getDrinkById(id).drinks.orEmpty().firstOrNull()?.toDrink()
-                if (drink != null) dao.saveDrink(drink.toEntity())
+    private fun pulledWithin(maxAgeMillis: Long, account: AccountState): Boolean {
+        val (who, at) = lastPull ?: return false
+        if (who != account || now() - at >= maxAgeMillis) return false
+        return synchronized(pending) { pending.isEmpty() && pendingNotes.isEmpty() }
+    }
+
+    private suspend fun pull(account: AccountState) {
+        val missing = lock.withLock {
+            synchronized(pending) { pending.toMap() }.forEach { (id, saved) -> send(id, saved) }
+            synchronized(pending) { pendingNotes.toMap() }.forEach { (id, text) -> sendNotes(id, text) }
+            val dto = service.sync()
+            val remote = dto.saved.toSet()
+            val remoteNotes = dto.notes.filterValues { it.isNotBlank() }
+            synchronized(pending) {
+                ids.value = pending.entries.fold(remote) { set, (id, saved) -> set.with(id, saved) }
+                notesById.value = pendingNotes.entries.fold(remoteNotes) { map, (id, text) -> map.withNote(id, text) }
             }
+            if (sessionStore.current() != null) lastPull = account to now()
+            storeOnDevice()
         }
+        // Outside the lock, so a save made meanwhile isn't kept waiting on these.
+        fetchDetails(missing)
+    }
+
+    /**
+     * Brings Room's saved flags and notes in line with [ids] and [notesById], writing only
+     * what differs: most pulls change nothing, and a write wakes every screen watching the
+     * tables. Returns the saved drinks Room has no row for yet.
+     */
+    private suspend fun storeOnDevice(): List<String> {
+        var missing = emptyList<String>()
         runCatchingLogged("Storing the account's saved drinks on the device failed") {
-            dao.replaceSaved(merged.toList())
-            noteDao.replaceAll(mergedNotes)
+            val saved = ids.value
+            val flagged = dao.getSavedIds().toSet()
+            val unflagged = (saved - flagged).filterNot { it.startsWith(Drink.USER_RECIPE_PREFIX) }
+            val cached = dao.existingIds(unflagged).toSet()
+            missing = unflagged.filterNot { it in cached }
+            val unsaved = (flagged - saved).toList()
+            val newlySaved = unflagged.filter { it in cached }
+            if (unsaved.isNotEmpty() || newlySaved.isNotEmpty()) dao.updateSaved(unsaved, newlySaved)
+            val notes = notesById.value
+            if (noteDao.getAll().associate { it.drinkId to it.notes } != notes) noteDao.replaceAll(notes)
+        }
+        return missing
+    }
+
+    /** Caches the details of saved drinks this device has never seen, a few at a time, and flags them saved. */
+    private suspend fun fetchDetails(missing: List<String>) {
+        // Another pull may already be fetching some of these; it flags them when it's done.
+        val mine = synchronized(pending) { missing.filter { backfilling.add(it) } }
+        if (mine.isEmpty()) return
+        try {
+            val permits = Semaphore(FETCH_PARALLELISM)
+            val fetched = coroutineScope {
+                mine.map { id ->
+                    async {
+                        permits.withPermit {
+                            var stored = false
+                            runCatchingLogged("Fetching saved drink $id failed") {
+                                val drink = cocktails.getDrinkById(id).drinks.orEmpty().firstOrNull()?.toDrink()
+                                if (drink != null) {
+                                    dao.saveDrink(drink.toEntity())
+                                    stored = true
+                                }
+                            }
+                            id.takeIf { stored }
+                        }
+                    }
+                }.awaitAll().filterNotNull()
+            }
+            // One unsaved (or an account signed out) while it was being fetched stays unflagged.
+            val saved = ids.value
+            val stillSaved = fetched.filter { it in saved }
+            if (stillSaved.isNotEmpty()) {
+                runCatchingLogged("Storing the account's saved drinks on the device failed") {
+                    dao.updateSaved(emptyList(), stillSaved)
+                }
+            }
+        } finally {
+            synchronized(pending) { backfilling.removeAll(mine.toSet()) }
         }
     }
 
@@ -323,6 +419,8 @@ class NetworkSavedSync internal constructor(
         const val PREFS = "saved_sync"
         const val KEY_PENDING_SAVES = "pending_saves"
         const val KEY_PENDING_NOTES = "pending_notes"
+        /** How many missing drinks a pull looks up at once. */
+        const val FETCH_PARALLELISM = 4
         val NOTES_TYPE = object : TypeToken<Map<String, String>>() {}.type
     }
 }

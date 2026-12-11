@@ -97,8 +97,9 @@ class DrinkDetailsViewModel @Inject constructor(
         if (loadedId != drink.id) {
             flushNotes()
             // Brings in a note (or save) made on another device since the last pull;
-            // the notes collector shows it when it lands.
-            viewModelScope.launch { repository.syncSaved() }
+            // the notes collector shows it when it lands. Opening drink after drink
+            // doesn't ask the server each time.
+            viewModelScope.launch { repository.syncSaved(maxAgeMillis = SAVED_SYNC_MAX_AGE_MS) }
         }
         if (drink.isUserRecipe) {
             loadRecipe(drink)
@@ -347,6 +348,9 @@ class DrinkDetailsViewModel @Inject constructor(
 
     companion object {
         private const val TAG = "DrinkDetailsViewModel"
+
+        /** A saved-drinks sync this recent is current enough for a drink that is only being opened. */
+        private const val SAVED_SYNC_MAX_AGE_MS = 30_000L
     }
 }
 

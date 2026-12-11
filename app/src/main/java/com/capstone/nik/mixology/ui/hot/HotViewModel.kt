@@ -28,10 +28,14 @@ class HotViewModel @Inject constructor(
 
     private var observeJob: Job? = null
 
+    /** Names of the filters whose drinks are on their way, so the same row isn't asked for twice at once. */
+    private val fetching = mutableSetOf<String>()
+
     init {
         onIntent(HotIntent.Load)
         viewModelScope.launch {
-            networkMonitor.retries.collect { refreshRemote() }
+            // Retry, or the server answering again: every row is asked for anew.
+            networkMonitor.retries.collect { refreshRemote(refetch = true) }
         }
     }
 
@@ -55,7 +59,8 @@ class HotViewModel @Inject constructor(
                 val categoryRows = repository.observeCatalog(FilterKind.DRINK_TYPE)
                     .map { terms -> filtersForCatalog(terms) }
                     .flatMapLatest { filters ->
-                        fetchFilters(filters)
+                        // The rows the catalog adds; the ones already here or on their way are left alone.
+                        fetchFilters(filters, refetch = false)
                         combine(
                             filters.map { filter ->
                                 repository.observeDrinks(filter).map { drinks ->
@@ -79,10 +84,11 @@ class HotViewModel @Inject constructor(
                 }
             }
         }
-        refreshRemote()
+        refreshRemote(refetch = false)
     }
 
-    private fun refreshRemote() {
+    /** Loads the catalog and the rows' drinks; with [refetch], also the rows that already have theirs. */
+    private fun refreshRemote(refetch: Boolean) {
         viewModelScope.launch {
             try {
                 repository.refreshCatalogs()
@@ -99,11 +105,13 @@ class HotViewModel @Inject constructor(
             .map { it.filter }
             .filter { it.kind == FilterKind.DRINK_TYPE }
             .ifEmpty { fallbackFilters }
-        fetchFilters(filters)
+        fetchFilters(filters, refetch)
     }
 
-    private fun fetchFilters(filters: List<DrinkFilter>) {
+    private fun fetchFilters(filters: List<DrinkFilter>, refetch: Boolean) {
         filters.forEach { filter ->
+            if (!refetch && (filter.name in fetching || repository.hasFetched(filter))) return@forEach
+            fetching += filter.name
             viewModelScope.launch {
                 try {
                     repository.fetchAndCache(filter)
@@ -114,6 +122,8 @@ class HotViewModel @Inject constructor(
                     Log.e(TAG, "Failed to refresh ${filter.name}", e)
                     recordCrash(e)
                     onFailure(e)
+                } finally {
+                    fetching -= filter.name
                 }
             }
         }

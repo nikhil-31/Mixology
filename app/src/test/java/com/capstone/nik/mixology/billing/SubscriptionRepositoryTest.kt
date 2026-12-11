@@ -6,6 +6,9 @@ import com.capstone.nik.mixology.MainDispatcherRule
 import com.capstone.nik.mixology.Network.remoteModel.BillingStatusDto
 import com.capstone.nik.mixology.Network.remoteModel.ChatCreditsDto
 import com.capstone.nik.mixology.data.SessionStore
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -120,6 +123,57 @@ class SubscriptionRepositoryTest {
 
         assertEquals(listOf("tok-owned"), backend.verified)
         assertTrue(repository.access.value is Access.Subscribed)
+        assertFalse(repository.showPaywall.value)
+    }
+
+    @Test
+    fun refreshesThatOverlapAskTheBackendOnce() = runTest {
+        backend.status = BillingStatusDto(access = "trial", trialDaysLeft = 4)
+        val gate = CompletableDeferred<Unit>()
+        backend.statusGate = gate
+
+        val first = async(start = CoroutineStart.UNDISPATCHED) { repository.refresh() }
+        val second = async(start = CoroutineStart.UNDISPATCHED) { repository.refresh() }
+        assertEquals(1, backend.statusCalls)
+
+        gate.complete(Unit)
+        assertEquals(Access.Trial(4), first.await())
+        assertEquals(Access.Trial(4), second.await())
+
+        // Once that answer is in, the next refresh asks again.
+        repository.refresh()
+        assertEquals(2, backend.statusCalls)
+    }
+
+    @Test
+    fun aPurchaseIsNotAnsweredByARequestMadeBeforeIt() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        backend.statusGate = gate
+
+        val refresh = async(start = CoroutineStart.UNDISPATCHED) { repository.refresh() }
+        val purchase = async(start = CoroutineStart.UNDISPATCHED) {
+            repository.recordPurchase(StorePurchase("tok-new", "mixology_premium_yearly"))
+        }
+        gate.complete(Unit)
+
+        assertTrue(purchase.await() is Access.Subscribed)
+        refresh.await()
+        assertEquals(2, backend.statusCalls)
+        assertTrue(repository.access.value is Access.Subscribed)
+    }
+
+    @Test
+    fun anAnswerThatArrivesAfterSignOutIsDropped() = runTest {
+        backend.status = BillingStatusDto(access = "free")
+        val gate = CompletableDeferred<Unit>()
+        backend.statusGate = gate
+
+        val refresh = async(start = CoroutineStart.UNDISPATCHED) { repository.refresh() }
+        sessions.clear()
+        gate.complete(Unit)
+        refresh.await()
+
+        assertEquals(Access.Unknown, repository.access.value)
         assertFalse(repository.showPaywall.value)
     }
 

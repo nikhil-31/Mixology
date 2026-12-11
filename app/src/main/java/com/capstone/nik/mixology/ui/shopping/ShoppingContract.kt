@@ -17,12 +17,18 @@ data class ShoppingUiState(
     /** The list has been read from the device, so an empty one really is empty. */
     val loaded: Boolean = true,
 ) {
-    val items: List<ShoppingItemEntity> get() = sections.flatMap { it.items }
+    // Derived once per state instance, on first use. The screen reads these on every pass, and
+    // they sit outside the constructor so equals and copy still go by the fields above.
+    val items: List<ShoppingItemEntity> by lazy(LazyThreadSafetyMode.NONE) { sections.flatMap { it.items } }
     val total: Int get() = items.size
-    val checkedCount: Int get() = items.count { it.checked }
-    val combined: List<CombinedShoppingItem> get() = combineByIngredient(sections)
+    val checkedCount: Int by lazy(LazyThreadSafetyMode.NONE) { items.count { it.checked } }
+    val combined: List<CombinedShoppingItem> by lazy(LazyThreadSafetyMode.NONE) { combineByIngredient(sections) }
     /** Ids of unchecked items My Bar already has. */
-    val owned: Set<Long> get() = ownedOpen(sections, bar)
+    val owned: Set<Long> by lazy(LazyThreadSafetyMode.NONE) { ownedOpen(sections, bar) }
+    /** By drink: the sections still to buy from, and the checked items for the bottom card. */
+    val byDrink: DrinkSplit by lazy(LazyThreadSafetyMode.NONE) { splitByDrink(sections) }
+    /** By ingredient: the aisles still to buy from, and the checked rows for the bottom card. */
+    val byAisle: AisleSplit by lazy(LazyThreadSafetyMode.NONE) { splitByAisle(combined, terms) }
 }
 
 data class ReviewUi(

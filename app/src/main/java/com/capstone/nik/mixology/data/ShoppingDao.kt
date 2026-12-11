@@ -18,11 +18,33 @@ interface ShoppingDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(item: ShoppingItemEntity)
 
+    /** [insert] for several items as one write. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertNew(items: List<ShoppingItemEntity>)
+
     @Query("UPDATE shopping_items SET checked = :checked WHERE id = :id")
     suspend fun setChecked(id: Long, checked: Boolean)
 
+    @Query("UPDATE shopping_items SET checked = :checked WHERE id IN (:ids)")
+    suspend fun setCheckedIn(ids: List<Long>, checked: Boolean)
+
+    /** [setChecked] for several items in one transaction. */
+    @Transaction
+    suspend fun setChecked(ids: List<Long>, checked: Boolean) {
+        ids.chunked(MAX_BIND_VARS).forEach { setCheckedIn(it, checked) }
+    }
+
     @Query("DELETE FROM shopping_items WHERE id = :id")
     suspend fun delete(id: Long)
+
+    @Query("DELETE FROM shopping_items WHERE id IN (:ids)")
+    suspend fun deleteIn(ids: List<Long>)
+
+    /** [delete] for several items in one transaction. */
+    @Transaction
+    suspend fun delete(ids: List<Long>) {
+        ids.chunked(MAX_BIND_VARS).forEach { deleteIn(it) }
+    }
 
     @Query("DELETE FROM shopping_items WHERE checked = 1")
     suspend fun deleteChecked()

@@ -17,6 +17,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.capstone.nik.mixology.ui.recipes.firstLink
 import com.capstone.nik.mixology.ui.recipes.linkSite
 import java.io.File
@@ -28,6 +29,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animateFloat
@@ -40,7 +42,10 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -54,7 +59,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -79,10 +83,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LocalFlorist
 import androidx.compose.material.icons.outlined.Nightlight
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SuggestionChip
@@ -90,6 +91,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -103,8 +105,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.node.Ref
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
@@ -113,6 +118,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -326,20 +332,82 @@ private fun AdaTranscript(
     composerFocus: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
-    val suggestions = listOf(
-        stringResource(R.string.ada_suggestion_gin) to Icons.Outlined.LocalFlorist,
-        stringResource(R.string.ada_suggestion_bitter) to Icons.Outlined.Nightlight,
-        stringResource(R.string.ada_suggestion_easy) to Icons.Outlined.AutoAwesome,
-    )
+    // Each part takes only the fields it shows, so typing in the composer or a
+    // notice changing doesn't recompose the messages.
+    Column(modifier = modifier.fillMaxWidth()) {
+        AdaMessages(
+            messages = state.messages,
+            loadingHistory = state.loadingHistory,
+            sending = state.sending,
+            hasOlder = state.hasOlder,
+            loadingOlder = state.loadingOlder,
+            onSuggestion = onSuggestion,
+            onImportSuggestion = onImportSuggestion,
+            onDrinkClick = onDrinkClick,
+            onToggleSaved = onToggleSaved,
+            onLoadOlder = onLoadOlder,
+            onShowMore = onShowMore,
+            onSaveRecipe = onSaveRecipe,
+            onDropRecipe = onDropRecipe,
+            onOpenRecipe = onOpenRecipe,
+            onEditRecipe = onEditRecipe,
+            modifier = Modifier.weight(1f),
+        )
+        AdaNotices(
+            outOfCredits = state.outOfCredits,
+            creditsResetAt = creditsResetAt,
+            error = state.error,
+            retryAvailable = state.retryAvailable,
+            voiceProblem = state.voiceProblem,
+            onRetry = onRetry,
+            onOpenSettings = onOpenSettings,
+        )
+        AdaComposerSection(
+            draft = state.draft,
+            sending = state.sending,
+            loadingHistory = state.loadingHistory,
+            listening = state.listening,
+            voiceAvailable = voiceAvailable,
+            onDraftChanged = onDraftChanged,
+            onSend = onSend,
+            onToggleVoice = onToggleVoice,
+            onChoosePhoto = onChoosePhoto,
+            onTakePhoto = onTakePhoto,
+            composerFocus = composerFocus,
+        )
+    }
+}
+
+/** The chat itself: the spinner while history loads, the greeting when there is none, or the messages. */
+@Composable
+private fun AdaMessages(
+    messages: List<AdaMessage>,
+    loadingHistory: Boolean,
+    sending: Boolean,
+    hasOlder: Boolean,
+    loadingOlder: Boolean,
+    onSuggestion: (String) -> Unit,
+    onImportSuggestion: () -> Unit,
+    onDrinkClick: (Drink) -> Unit,
+    onToggleSaved: (Drink) -> Unit,
+    onLoadOlder: () -> Unit,
+    onShowMore: (messageId: Long) -> Unit,
+    onSaveRecipe: (messageId: Long) -> Unit,
+    onDropRecipe: (messageId: Long) -> Unit,
+    onOpenRecipe: (messageId: Long) -> Unit,
+    onEditRecipe: (messageId: Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     // The list is laid out bottom-up (reverseLayout), so item 0 is the newest
     // message and the chat opens there without scrolling through history.
     val listState = rememberLazyListState()
-    val newest = state.messages.lastOrNull()
+    val newest = messages.lastOrNull()
     LaunchedEffect(newest?.id) {
         // A new message lands below the visible ones; bring it into view.
         if (newest != null) listState.animateScrollToItem(0)
     }
-    LaunchedEffect(newest?.content, newest?.drinks?.size) {
+    // Keyed on the length: a streamed reply only grows, and comparing the whole text per token adds up.
+    LaunchedEffect(newest?.content?.length, newest?.drinks?.size) {
         // Streaming text and drink cards grow the newest message; stay pinned
         // to it unless the user has scrolled up to read older messages.
         if (newest != null && listState.firstVisibleItemIndex == 0) listState.scrollToItem(0)
@@ -351,120 +419,159 @@ private fun AdaTranscript(
             info.totalItemsCount > 0 && last >= info.totalItemsCount - OLDER_PREFETCH
         }
     }
-    LaunchedEffect(nearOldest, state.hasOlder, state.loadingOlder) {
-        if (nearOldest && state.hasOlder && !state.loadingOlder) onLoadOlder()
+    LaunchedEffect(nearOldest, hasOlder, loadingOlder) {
+        if (nearOldest && hasOlder && !loadingOlder) onLoadOlder()
     }
-    Column(modifier = modifier.fillMaxWidth()) {
-        when {
-            state.loadingHistory && state.messages.isEmpty() -> {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator()
-                }
+    when {
+        loadingHistory && messages.isEmpty() -> {
+            Box(
+                modifier = modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator()
             }
-            state.messages.isEmpty() -> {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        // Sits a little above centre so it doesn't crowd the composer.
-                        .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 56.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    AdaAvatar(size = 88.dp, modifier = Modifier.padding(bottom = 24.dp))
-                    Text(
-                        text = stringResource(R.string.ada_greeting),
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.semantics { heading() },
+        }
+        messages.isEmpty() -> {
+            AdaGreeting(
+                onSuggestion = onSuggestion,
+                onImportSuggestion = onImportSuggestion,
+                modifier = modifier,
+            )
+        }
+        else -> {
+            LazyColumn(
+                state = listState,
+                reverseLayout = true,
+                modifier = modifier
+                    .fillMaxWidth()
+                    .testTag("ada_messages"),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.Bottom,
+            ) {
+                val newestId = messages.lastOrNull()?.id
+                val newestFirst = messages.asReversed()
+                // The one recipe a Save or Not now would reach on the server.
+                val pendingRecipeId = messages.lastOrNull { it.recipe != null }?.id
+                itemsIndexed(
+                    newestFirst,
+                    key = { _, message -> message.id },
+                    contentType = { _, message -> message.role },
+                ) { index, message ->
+                    // Newest first: index - 1 is the message after this one, index + 1 the one before.
+                    AdaMessageRow(
+                        message = message,
+                        continuesRun = newestFirst.getOrNull(index + 1)?.role == message.role,
+                        endsRun = newestFirst.getOrNull(index - 1)?.role != message.role,
+                        onDrinkClick = onDrinkClick,
+                        onToggleSaved = onToggleSaved,
+                        onShowMore = onShowMore,
+                        // Only the newest reply pages; older ones would page the wrong search.
+                        canShowMore = message.hasMore && message.id == newestId && !sending,
+                        // Rows without a recipe don't follow `sending`, so they skip when it flips.
+                        canAnswerRecipe = message.recipe == null || !sending,
+                        recipePending = message.id == pendingRecipeId,
+                        onSaveRecipe = onSaveRecipe,
+                        onDropRecipe = onDropRecipe,
+                        onOpenRecipe = onOpenRecipe,
+                        onEditRecipe = onEditRecipe,
                     )
-                    Text(
-                        text = stringResource(R.string.ada_empty),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                    Column(
-                        modifier = Modifier
-                            .padding(top = 24.dp)
-                            .widthIn(max = 360.dp)
-                            .fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        suggestions.forEachIndexed { index, (label, icon) ->
-                            AdaSuggestion(
-                                label = label,
-                                icon = icon,
-                                onClick = { onSuggestion(label) },
-                                modifier = Modifier.testTag("ada_suggestion_$index"),
-                            )
-                        }
-                        AdaSuggestion(
-                            label = stringResource(R.string.ada_suggestion_import),
-                            icon = Icons.Outlined.Link,
-                            onClick = onImportSuggestion,
-                            modifier = Modifier.testTag("ada_suggestion_import"),
-                        )
-                    }
                 }
-            }
-            else -> {
-                LazyColumn(
-                    state = listState,
-                    reverseLayout = true,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .testTag("ada_messages"),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp),
-                    verticalArrangement = Arrangement.Bottom,
-                ) {
-                    val newestId = state.messages.lastOrNull()?.id
-                    val newestFirst = state.messages.asReversed()
-                    // The one recipe a Save or Not now would reach on the server.
-                    val pendingRecipeId = state.messages.lastOrNull { it.recipe != null }?.id
-                    itemsIndexed(newestFirst, key = { _, message -> message.id }) { index, message ->
-                        // Newest first: index - 1 is the message after this one, index + 1 the one before.
-                        AdaMessageRow(
-                            message = message,
-                            continuesRun = newestFirst.getOrNull(index + 1)?.role == message.role,
-                            endsRun = newestFirst.getOrNull(index - 1)?.role != message.role,
-                            onDrinkClick = onDrinkClick,
-                            onToggleSaved = onToggleSaved,
-                            // Only the newest reply pages; older ones would page the wrong search.
-                            onShowMore = { onShowMore(message.id) }.takeIf { message.id == newestId && !state.sending },
-                            canAnswerRecipe = !state.sending,
-                            recipePending = message.id == pendingRecipeId,
-                            onSaveRecipe = { onSaveRecipe(message.id) },
-                            onDropRecipe = { onDropRecipe(message.id) },
-                            onOpenRecipe = { onOpenRecipe(message.id) },
-                            onEditRecipe = { onEditRecipe(message.id) },
-                        )
-                    }
-                    if (state.loadingOlder) {
-                        item(key = "ada_loading_older") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 8.dp)
-                                    .testTag("ada_loading_older"),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                            }
+                if (loadingOlder) {
+                    item(key = "ada_loading_older", contentType = "loading") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp)
+                                .testTag("ada_loading_older"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                         }
                     }
                 }
             }
         }
-        if (state.outOfCredits) {
+    }
+}
+
+/** What an empty chat shows: Ada, a hello and a few requests to start from. */
+@Composable
+private fun AdaGreeting(
+    onSuggestion: (String) -> Unit,
+    onImportSuggestion: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val gin = stringResource(R.string.ada_suggestion_gin)
+    val bitter = stringResource(R.string.ada_suggestion_bitter)
+    val easy = stringResource(R.string.ada_suggestion_easy)
+    val suggestions = remember(gin, bitter, easy) {
+        listOf(
+            gin to Icons.Outlined.LocalFlorist,
+            bitter to Icons.Outlined.Nightlight,
+            easy to Icons.Outlined.AutoAwesome,
+        )
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            // Sits a little above centre so it doesn't crowd the composer.
+            .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 56.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        AdaAvatar(size = 88.dp, modifier = Modifier.padding(bottom = 24.dp))
+        Text(
+            text = stringResource(R.string.ada_greeting),
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onBackground,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            text = stringResource(R.string.ada_empty),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        Column(
+            modifier = Modifier
+                .padding(top = 24.dp)
+                .widthIn(max = 360.dp)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            suggestions.forEachIndexed { index, (label, icon) ->
+                AdaSuggestion(
+                    label = label,
+                    icon = icon,
+                    onClick = { onSuggestion(label) },
+                    modifier = Modifier.testTag("ada_suggestion_$index"),
+                )
+            }
+            AdaSuggestion(
+                label = stringResource(R.string.ada_suggestion_import),
+                icon = Icons.Outlined.Link,
+                onClick = onImportSuggestion,
+                modifier = Modifier.testTag("ada_suggestion_import"),
+            )
+        }
+    }
+}
+
+/** Spent credits, a failed message and microphone trouble, each sliding in above the composer. */
+@Composable
+private fun AdaNotices(
+    outOfCredits: Boolean,
+    creditsResetAt: Date?,
+    error: String?,
+    retryAvailable: Boolean,
+    voiceProblem: AdaVoiceProblem?,
+    onRetry: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    Column {
+        AnimatedVisibility(visible = outOfCredits) {
             val resetsOn = creditsResetAt?.let { rememberMonthDay(it) }
             AdaNotice(
                 text = if (resetsOn != null) {
@@ -477,11 +584,12 @@ private fun AdaTranscript(
                 icon = Icons.Outlined.Info,
             )
         }
-        state.error?.let { detail ->
+        val shownError = rememberLastSet(error)
+        AnimatedVisibility(visible = error != null) {
             AdaNotice(
-                text = detail.ifBlank { stringResource(R.string.ada_error_generic) },
+                text = shownError.orEmpty().ifBlank { stringResource(R.string.ada_error_generic) },
                 modifier = Modifier.testTag("ada_error"),
-                action = if (state.retryAvailable) {
+                action = if (retryAvailable) {
                     {
                         TextButton(onClick = onRetry, modifier = Modifier.testTag("ada_retry")) {
                             Text(stringResource(R.string.action_retry))
@@ -492,24 +600,62 @@ private fun AdaTranscript(
                 },
             )
         }
-        when (state.voiceProblem) {
-            AdaVoiceProblem.Denied -> AdaNotice(
-                text = stringResource(R.string.ada_mic_denied),
-                modifier = Modifier.testTag("ada_mic_denied"),
-                action = {
-                    TextButton(onClick = onOpenSettings) {
-                        Text(stringResource(R.string.ada_mic_open_settings))
-                    }
-                },
-            )
-            AdaVoiceProblem.Failed -> AdaNotice(
-                text = stringResource(R.string.ada_mic_error),
-                modifier = Modifier.testTag("ada_mic_error"),
-            )
-            null -> Unit
+        val shownVoiceProblem = rememberLastSet(voiceProblem)
+        AnimatedVisibility(visible = voiceProblem != null) {
+            when (shownVoiceProblem) {
+                AdaVoiceProblem.Denied -> AdaNotice(
+                    text = stringResource(R.string.ada_mic_denied),
+                    modifier = Modifier.testTag("ada_mic_denied"),
+                    action = {
+                        TextButton(onClick = onOpenSettings) {
+                            Text(stringResource(R.string.ada_mic_open_settings))
+                        }
+                    },
+                )
+                AdaVoiceProblem.Failed -> AdaNotice(
+                    text = stringResource(R.string.ada_mic_error),
+                    modifier = Modifier.testTag("ada_mic_error"),
+                )
+                null -> Unit
+            }
         }
-        val linkSite = remember(state.draft) { linkSite(state.draft) }
-        if (linkSite != null && !state.sending) {
+    }
+}
+
+/** [value], or the last one it had once it is null, so a notice keeps its text while it animates out. */
+@Composable
+private fun <T : Any> rememberLastSet(value: T?): T? {
+    val last = remember { Ref<T>() }
+    if (value != null) last.value = value
+    return value ?: last.value
+}
+
+/** The composer and the hint above it when the draft holds a link. */
+@Composable
+private fun AdaComposerSection(
+    draft: String,
+    sending: Boolean,
+    loadingHistory: Boolean,
+    listening: Boolean,
+    voiceAvailable: Boolean,
+    onDraftChanged: (String) -> Unit,
+    onSend: () -> Unit,
+    onToggleVoice: () -> Unit,
+    onChoosePhoto: () -> Unit,
+    onTakePhoto: () -> Unit,
+    composerFocus: FocusRequester,
+) {
+    // The field shows this copy, so typing doesn't wait on the view model; the view model's
+    // draft still wins when it changes on its own (sent, a suggestion, dictation).
+    var text by remember { mutableStateOf(draft) }
+    LaunchedEffect(draft) {
+        if (text != draft) {
+            text = draft
+        }
+    }
+    Column {
+        val site = remember(text) { linkSite(text) }
+        if (site != null && !sending) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -524,7 +670,7 @@ private fun AdaTranscript(
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
-                    text = stringResource(R.string.ada_link_hint, linkSite),
+                    text = stringResource(R.string.ada_link_hint, site),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 6.dp),
@@ -533,14 +679,17 @@ private fun AdaTranscript(
         }
         AdaComposer(
             focusRequester = composerFocus,
-            canAttach = !state.sending && !state.loadingHistory && !state.listening,
+            canAttach = !sending && !loadingHistory && !listening,
             onChoosePhoto = onChoosePhoto,
             onTakePhoto = onTakePhoto,
-            draft = state.draft,
-            canSend = state.draft.isNotBlank() && !state.sending && !state.loadingHistory,
-            listening = state.listening,
-            showMic = voiceAvailable && !state.sending,
-            onDraftChanged = onDraftChanged,
+            draft = text,
+            canSend = text.isNotBlank() && !sending && !loadingHistory,
+            listening = listening,
+            showMic = voiceAvailable && !sending,
+            onDraftChanged = { value ->
+                text = value
+                onDraftChanged(value)
+            },
             onSend = onSend,
             onToggleVoice = onToggleVoice,
         )
@@ -647,10 +796,8 @@ private fun AdaComposer(
             color = if (focused || listening) colors.primary else colors.outline,
         ),
     ) {
-        Row(
-            modifier = Modifier.padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.Bottom,
-        ) {
+        // The buttons bring their own inset: each is a touch target around a smaller circle.
+        Row(verticalAlignment = Alignment.Bottom) {
             AttachPhotoButton(
                 enabled = canAttach,
                 onChoosePhoto = onChoosePhoto,
@@ -661,6 +808,7 @@ private fun AdaComposer(
                 onValueChange = onDraftChanged,
                 modifier = Modifier
                     .weight(1f)
+                    .padding(vertical = ComposerButtonInset)
                     .focusRequester(focusRequester)
                     .heightIn(min = ComposerButtonSize)
                     .testTag("ada_draft"),
@@ -690,20 +838,11 @@ private fun AdaComposer(
                 },
             )
             if (showMic) {
-                IconButton(
+                ComposerButton(
                     onClick = onToggleVoice,
-                    modifier = Modifier
-                        .padding(start = 4.dp)
-                        .size(ComposerButtonSize)
-                        .testTag("ada_mic"),
-                    colors = if (listening) {
-                        IconButtonDefaults.iconButtonColors(
-                            containerColor = colors.primary.copy(alpha = 0.14f),
-                            contentColor = colors.primary,
-                        )
-                    } else {
-                        IconButtonDefaults.iconButtonColors(contentColor = colors.onSurfaceVariant)
-                    },
+                    modifier = Modifier.testTag("ada_mic"),
+                    containerColor = if (listening) colors.primary.copy(alpha = 0.14f) else Color.Transparent,
+                    contentColor = if (listening) colors.primary else colors.onSurfaceVariant,
                 ) {
                     Icon(
                         imageVector = if (listening) Icons.Filled.Stop else Icons.Filled.Mic,
@@ -712,17 +851,12 @@ private fun AdaComposer(
                     )
                 }
             }
-            FilledIconButton(
+            ComposerButton(
                 onClick = onSend,
                 enabled = canSend,
-                modifier = Modifier
-                    .padding(start = 4.dp)
-                    .size(ComposerButtonSize)
-                    .testTag("ada_send"),
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    disabledContainerColor = colors.onSurface.copy(alpha = 0.08f),
-                    disabledContentColor = colors.onSurface.copy(alpha = 0.38f),
-                ),
+                modifier = Modifier.testTag("ada_send"),
+                containerColor = if (canSend) colors.primary else colors.onSurface.copy(alpha = 0.08f),
+                contentColor = if (canSend) colors.onPrimary else colors.onSurface.copy(alpha = 0.38f),
             ) {
                 Icon(
                     imageVector = Icons.Filled.ArrowUpward,
@@ -744,8 +878,51 @@ private fun adaBubbleFill(): Color {
     return if (colors.surfaceVariant == colors.background) colors.surface else colors.surfaceVariant
 }
 
+/**
+ * A round composer button: [ComposerButtonSize] to look at, inside a [ComposerTouchTarget]
+ * square that takes the tap.
+ */
+@Composable
+private fun ComposerButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    containerColor: Color = Color.Transparent,
+    contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    content: @Composable () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .size(ComposerTouchTarget)
+            .clickable(
+                interactionSource = interactionSource,
+                // The ripple belongs on the circle, not the square around it.
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(ComposerButtonSize)
+                .clip(CircleShape)
+                .background(containerColor)
+                .indication(interactionSource, LocalIndication.current),
+            contentAlignment = Alignment.Center,
+        ) {
+            CompositionLocalProvider(LocalContentColor provides contentColor, content = content)
+        }
+    }
+}
+
 private val ComposerRadius = 24.dp
 private val ComposerButtonSize = 36.dp
+private val ComposerTouchTarget = 48.dp
+/** The gap a [ComposerButton]'s circle keeps from the edge of its touch target. */
+private val ComposerButtonInset = (ComposerTouchTarget - ComposerButtonSize) / 2
 
 @Composable
 private fun AdaAvatar(
@@ -772,7 +949,9 @@ private fun AdaMessageRow(
     message: AdaMessage,
     onDrinkClick: (Drink) -> Unit,
     onToggleSaved: (Drink) -> Unit,
-    onShowMore: (() -> Unit)? = null,
+    onShowMore: (messageId: Long) -> Unit = {},
+    /** Offer "Show more" under this reply, when more drinks match than it shows. */
+    canShowMore: Boolean = false,
     /** The message before came from the same sender, so this one sits closer. */
     continuesRun: Boolean = false,
     /** Last in a run from one sender: it gets the avatar and the tail. */
@@ -780,11 +959,12 @@ private fun AdaMessageRow(
     canAnswerRecipe: Boolean = true,
     /** This reply's recipe is the one still waiting for a yes or no. */
     recipePending: Boolean = true,
-    onSaveRecipe: () -> Unit = {},
-    onDropRecipe: () -> Unit = {},
-    onOpenRecipe: () -> Unit = {},
-    onEditRecipe: () -> Unit = {},
+    onSaveRecipe: (messageId: Long) -> Unit = {},
+    onDropRecipe: (messageId: Long) -> Unit = {},
+    onOpenRecipe: (messageId: Long) -> Unit = {},
+    onEditRecipe: (messageId: Long) -> Unit = {},
 ) {
+    val id = message.id
     val fromUser = message.role == "user"
     val tail = if (endsRun) BubbleTail else BubbleRadius
     val shape = if (fromUser) {
@@ -805,16 +985,11 @@ private fun AdaMessageRow(
             .testTag(if (fromUser) "ada_user_message" else "ada_assistant_message"),
     ) {
         if (fromUser && message.photo != null) {
-            AsyncImage(
-                model = message.photo,
-                contentDescription = stringResource(R.string.ada_photo_sent),
-                contentScale = ContentScale.Crop,
+            AdaSentPhoto(
+                photo = message.photo,
                 modifier = Modifier
                     .align(Alignment.End)
-                    .padding(end = 12.dp, bottom = 4.dp)
-                    .size(width = 160.dp, height = 200.dp)
-                    .clip(RoundedCornerShape(BubbleRadius))
-                    .testTag("ada_user_photo"),
+                    .padding(end = 12.dp, bottom = 4.dp),
             )
         }
         if (message.content.isNotEmpty() || message.streaming) {
@@ -854,7 +1029,9 @@ private fun AdaMessageRow(
                                     SelectionContainer {
                                         Text(
                                             // Ada marks drink names in bold; what the user typed stays as typed.
-                                            text = if (fromUser) AnnotatedString(message.content) else boldMarkdown(message.content),
+                                            text = remember(message.content, fromUser) {
+                                                if (fromUser) AnnotatedString(message.content) else boldMarkdown(message.content)
+                                            },
                                             style = MaterialTheme.typography.bodyLarge,
                                         )
                                     }
@@ -895,16 +1072,16 @@ private fun AdaMessageRow(
                 recipe = message.recipe,
                 canAnswer = canAnswerRecipe,
                 pending = recipePending,
-                onSave = onSaveRecipe,
-                onDrop = onDropRecipe,
-                onOpen = onOpenRecipe,
-                onEdit = onEditRecipe,
+                onSave = { onSaveRecipe(id) },
+                onDrop = { onDropRecipe(id) },
+                onOpen = { onOpenRecipe(id) },
+                onEdit = { onEditRecipe(id) },
                 modifier = Modifier.padding(start = 12.dp + AvatarSize + AvatarGap, end = 12.dp, top = 8.dp),
             )
         }
-        if (!fromUser && message.hasMore && onShowMore != null) {
+        if (!fromUser && message.hasMore && canShowMore) {
             SuggestionChip(
-                onClick = onShowMore,
+                onClick = { onShowMore(id) },
                 label = { Text(stringResource(R.string.ada_show_more)) },
                 modifier = Modifier
                     .padding(start = 12.dp + AvatarSize + AvatarGap, top = 4.dp)
@@ -914,6 +1091,32 @@ private fun AdaMessageRow(
     }
 }
 
+/** The photo the user sent, decoded at the size it shows rather than the camera's. */
+@Composable
+private fun AdaSentPhoto(photo: Uri, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val request = remember(context, photo, density) {
+        val (width, height) = with(density) { SentPhotoWidth.roundToPx() to SentPhotoHeight.roundToPx() }
+        ImageRequest.Builder(context)
+            .data(photo)
+            .size(width, height)
+            .crossfade(true)
+            .build()
+    }
+    AsyncImage(
+        model = request,
+        contentDescription = stringResource(R.string.ada_photo_sent),
+        contentScale = ContentScale.Crop,
+        modifier = modifier
+            .size(width = SentPhotoWidth, height = SentPhotoHeight)
+            .clip(RoundedCornerShape(BubbleRadius))
+            .testTag("ada_user_photo"),
+    )
+}
+
+private val SentPhotoWidth = 160.dp
+private val SentPhotoHeight = 200.dp
 private val AvatarSize = 32.dp
 private val AvatarGap = 8.dp
 private val BubbleGutter = 48.dp
@@ -974,7 +1177,7 @@ private fun TypingDots(modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         repeat(3) { dot ->
-            val offset by transition.animateFloat(
+            val offset = transition.animateFloat(
                 initialValue = 0f,
                 targetValue = 0f,
                 animationSpec = infiniteRepeatable(
@@ -990,7 +1193,8 @@ private fun TypingDots(modifier: Modifier = Modifier) {
             )
             Box(
                 modifier = Modifier
-                    .offset(y = offset.dp)
+                    // Read in the layer, so the bounce redraws without recomposing.
+                    .graphicsLayer { translationY = offset.value.dp.toPx() }
                     .size(6.dp)
                     .background(LocalContentColor.current.copy(alpha = 0.6f), CircleShape),
             )
@@ -1009,13 +1213,11 @@ private fun AttachPhotoButton(
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
-        IconButton(
+        ComposerButton(
             onClick = { open = true },
             enabled = enabled,
-            modifier = Modifier
-                .size(ComposerButtonSize)
-                .testTag("ada_attach_photo"),
-            colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+            modifier = Modifier.testTag("ada_attach_photo"),
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.38f),
         ) {
             Icon(
                 imageVector = Icons.Outlined.AddAPhoto,

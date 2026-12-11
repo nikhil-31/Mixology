@@ -39,11 +39,18 @@ class FakeCocktailService : CocktailService {
     /** Catalog lists and filters fail as if the server can't be reached while set. */
     var failWithIo = false
     val lookedUp = mutableListOf<String>()
+    /** Every drink-type filter asked for, in order. */
+    val drinkTypeQueries = mutableListOf<String>()
+    /** How many times the four catalog lists were asked for, counted by the categories list. */
+    var catalogLoads = 0
 
     override suspend fun getAlcoholFilter(filter: String) = io { alcoholByQuery[filter] ?: alcohol }
     override suspend fun getGlassFilter(filter: String) = io { glassByQuery[filter] ?: glass }
     override suspend fun getIngredientFilter(filter: String) = io { ingredientsByQuery[filter] ?: ingredient }
-    override suspend fun getDrinkTypeFilter(filter: String) = io { drinkTypesByQuery[filter] ?: drinkType }
+    override suspend fun getDrinkTypeFilter(filter: String): CocktailDbResponse {
+        drinkTypeQueries += filter
+        return io { drinkTypesByQuery[filter] ?: drinkType }
+    }
     override suspend fun getSearchResults(search: String) = this.search
     override suspend fun getDrinkById(id: String): CocktailDbResponse {
         lookedUp += id
@@ -51,7 +58,10 @@ class FakeCocktailService : CocktailService {
         return lookupsById[id] ?: lookup
     }
     override suspend fun getSearchByLetter(letter: String) = this.letter
-    override suspend fun listCategories(list: String) = io { categories }
+    override suspend fun listCategories(list: String): CatalogListResponse {
+        catalogLoads++
+        return io { categories }
+    }
     override suspend fun listGlasses(list: String) = io { glasses }
     override suspend fun listIngredients(list: String) = io { ingredients }
     override suspend fun listAlcoholic(list: String) = io { alcoholic }

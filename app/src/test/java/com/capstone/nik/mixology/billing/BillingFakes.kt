@@ -5,6 +5,7 @@ import com.capstone.nik.mixology.Network.BillingService
 import com.capstone.nik.mixology.Network.remoteModel.BillingStatusDto
 import com.capstone.nik.mixology.Network.remoteModel.PlayVerifyRequest
 import com.capstone.nik.mixology.Network.remoteModel.SubscriptionDto
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 
 class FakeStoreBilling : StoreBilling {
@@ -44,7 +45,17 @@ class FakeBillingService : BillingService {
     /** Thrown by every verification while set, as when the backend can't be reached. */
     var verifyFailure: Exception? = null
 
-    override suspend fun status(): BillingStatusDto = status
+    /** How many times the status was asked for. */
+    var statusCalls = 0
+    /** While set, a status request answers only once this completes, with the status it started with. */
+    var statusGate: CompletableDeferred<Unit>? = null
+
+    override suspend fun status(): BillingStatusDto {
+        statusCalls++
+        val answer = status
+        statusGate?.await()
+        return answer
+    }
 
     override suspend fun verifyPlay(body: PlayVerifyRequest) {
         verified += body.purchaseToken

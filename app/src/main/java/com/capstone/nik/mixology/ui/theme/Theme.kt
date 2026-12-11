@@ -24,11 +24,19 @@ private val MixologyLightColorScheme = lightColorScheme(
     onBackground = MixologyText,
     surface = Color.White,
     onSurface = MixologyText,
-    surfaceVariant = MixologyGray,
-    onSurfaceVariant = MixologyText,
-    outline = MixologyHighlight,
+    surfaceVariant = MixologyLightSurfaceVariant,
+    onSurfaceVariant = MixologyTextMuted,
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = MixologyLightSurfaceContainerLow,
+    surfaceContainer = MixologyLightSurfaceContainer,
+    surfaceContainerHigh = MixologyLightSurfaceContainerHigh,
+    surfaceContainerHighest = MixologyLightSurfaceContainerHighest,
+    outline = MixologyLightOutline,
+    outlineVariant = MixologyLightOutlineVariant,
     error = MixologyRed,
     onError = Color.White,
+    errorContainer = MixologyLightErrorContainer,
+    onErrorContainer = MixologyLightOnErrorContainer,
 )
 
 private val MixologyDarkColorScheme = darkColorScheme(
@@ -46,10 +54,17 @@ private val MixologyDarkColorScheme = darkColorScheme(
     onSurface = MixologyOnDark,
     surfaceVariant = MixologyDarkSurfaceVariant,
     onSurfaceVariant = MixologyOnDarkVariant,
+    surfaceContainerLowest = MixologyDarkSurfaceContainerLowest,
+    surfaceContainerLow = MixologyDarkSurface,
     surfaceContainer = MixologyDarkSurfaceContainer,
+    surfaceContainerHigh = MixologyDarkSurfaceContainerHigh,
+    surfaceContainerHighest = MixologyDarkSurfaceContainerHighest,
     outline = MixologyDarkOutline,
+    outlineVariant = MixologyDarkOutlineVariant,
     error = MixologyDarkPrimary,
     onError = MixologyDarkOnPrimary,
+    errorContainer = MixologyDarkPrimaryContainer,
+    onErrorContainer = MixologyDarkOnPrimaryContainer,
 )
 
 @Composable

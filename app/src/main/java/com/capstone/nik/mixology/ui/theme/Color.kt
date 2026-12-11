@@ -8,6 +8,21 @@ val MixologyGray = Color(0xFFE0E0E0)
 val MixologyText = Color(0xFF212121)
 val MixologyHighlight = Color(0xFFB6B6B6)
 
+// Light neutrals. Material fills any role left unset from its purple baseline, which is
+// how cards, sheets, dialogs and dividers came out lavender; these keep them grey.
+/** Secondary text: 6.4:1 on white, 4.8:1 on the grey page. */
+val MixologyTextMuted = Color(0xFF5F5F5F)
+/** Field and chip borders: 4.5:1 on white. */
+val MixologyLightOutline = Color(0xFF767676)
+val MixologyLightOutlineVariant = Color(0xFFCFCFCF)
+val MixologyLightSurfaceVariant = Color(0xFFF2F2F2)
+val MixologyLightSurfaceContainerLow = Color(0xFFF7F7F7)
+val MixologyLightSurfaceContainer = Color(0xFFF2F2F2)
+val MixologyLightSurfaceContainerHigh = Color(0xFFECECEC)
+val MixologyLightSurfaceContainerHighest = Color(0xFFE6E6E6)
+val MixologyLightErrorContainer = Color(0xFFFBE4E2)
+val MixologyLightOnErrorContainer = Color(0xFF5C1612)
+
 val MixologyDarkPrimary = Color(0xFFFF8A80)
 val MixologyDarkOnPrimary = Color(0xFF3B0604)
 val MixologyDarkPrimaryContainer = Color(0xFF5C1612)
@@ -20,7 +35,12 @@ val MixologyDarkSurfaceContainer = Color(0xFF221C1A)
 val MixologyDarkSurfaceVariant = Color(0xFF2A2320)
 val MixologyOnDark = Color(0xFFF5EBE6)
 val MixologyOnDarkVariant = Color(0xFFC9B8B2)
-val MixologyDarkOutline = Color(0xFF4A3E3A)
+/** Field and chip borders: 3.5:1 on the dark surface. */
+val MixologyDarkOutline = Color(0xFF7D6E68)
+val MixologyDarkOutlineVariant = Color(0xFF3A302C)
+val MixologyDarkSurfaceContainerLowest = Color(0xFF0C0A09)
+val MixologyDarkSurfaceContainerHigh = Color(0xFF2A2320)
+val MixologyDarkSurfaceContainerHighest = Color(0xFF332B27)
 val MixologyDarkSecondaryContainer = Color(0xFF3A2E2A)
 val MixologyDarkOnSecondaryContainer = Color(0xFFF5DDD6)
 val MixologyLightSecondaryContainer = Color(0xFFF3DEDA)

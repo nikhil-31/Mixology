@@ -1,5 +1,8 @@
 package com.capstone.nik.mixology.ui.main
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Box
@@ -329,6 +332,11 @@ fun MixologyApp(
                             startDestination = RECIPES_HOME_ROUTE,
                             // Only the tab's own content moves the toolbar, not the two-pane details beside it.
                             modifier = Modifier.weight(1f).nestedScroll(header.connection),
+                            // The library's own fade takes 700 ms, on every tab tap and every push.
+                            enterTransition = { fadeIn(tween(SCREEN_FADE_MS)) },
+                            exitTransition = { fadeOut(tween(SCREEN_FADE_MS)) },
+                            popEnterTransition = { fadeIn(tween(SCREEN_FADE_MS)) },
+                            popExitTransition = { fadeOut(tween(SCREEN_FADE_MS)) },
                         ) {
                             composable(
                                 route = GRID_ROUTE,
@@ -789,3 +797,6 @@ internal fun OfflineBanner(error: ConnectionError, onRetry: () -> Unit) {
         }
     }
 }
+
+/** How long one screen takes to fade into the next. */
+private const val SCREEN_FADE_MS = 200

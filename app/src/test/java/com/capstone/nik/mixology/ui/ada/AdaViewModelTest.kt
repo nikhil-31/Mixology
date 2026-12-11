@@ -185,6 +185,30 @@ class AdaViewModelTest {
     }
 
     @Test
+    fun streamingAReply_leavesTheOtherMessagesAsTheyWere() = runTest {
+        chat.history = listOf(
+            ChatTurn("user", "Alexander tonight", serverId = 10),
+            ChatTurn("assistant", "A good fit.", listOf(alexander), serverId = 11),
+        )
+        signIn()
+        val events = Channel<ChatStreamEvent>(capacity = Channel.BUFFERED)
+        chat.sendFlow = events.receiveAsFlow()
+
+        viewModel.onIntent(AdaIntent.DraftChanged("Something else"))
+        viewModel.onIntent(AdaIntent.Send)
+        events.send(ChatStreamEvent.Delta("Try "))
+        val earlier = viewModel.state.value.messages
+        events.send(ChatStreamEvent.Delta("this."))
+
+        val messages = viewModel.state.value.messages
+        assertEquals("Try this.", messages.last().content)
+        // The earlier bubbles are the same objects, so the list has nothing to redo for them.
+        assertEquals(4, messages.size)
+        for (index in 0..2) assertTrue(messages[index] === earlier[index])
+        events.close()
+    }
+
+    @Test
     fun send_failureOffersRetry_andRetrySendsTheSameMessageAgain() = runTest {
         signIn()
         chat.sendFlow = flow { throw java.io.IOException("Network is unreachable") }

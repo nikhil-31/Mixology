@@ -261,6 +261,7 @@
     </string-array>
     <string name="action_clear_search">Borrar búsqueda</string>
     <string name="saved_empty_title">Aún no has guardado bebidas</string>
+    <string name="saved_removed">%1$s quitado de Guardados</string>
     <string name="saved_empty_body">Toca el corazón de cualquier bebida para guardarla aquí.</string>
     <plurals name="saved_count">
         <item quantity="one">%d guardada</item>

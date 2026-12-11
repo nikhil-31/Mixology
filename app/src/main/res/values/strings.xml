@@ -275,6 +275,7 @@
     </string-array>
     <string name="action_clear_search">Clear search</string>
     <string name="saved_empty_title">No saved drinks yet</string>
+    <string name="saved_removed">Removed %1$s from Saved</string>
     <string name="saved_empty_body">Tap the heart on any drink to save it here.</string>
     <plurals name="saved_count">
         <item quantity="one">%d saved</item>

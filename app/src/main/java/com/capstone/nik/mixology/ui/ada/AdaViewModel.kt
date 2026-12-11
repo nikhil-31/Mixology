@@ -8,8 +8,11 @@ import com.capstone.nik.mixology.repository.RecipeRepository
 import com.capstone.nik.mixology.ui.recipes.RecipePhotoLoader
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import com.capstone.nik.mixology.Network.NetworkMonitor
 import com.capstone.nik.mixology.Network.connectionMessage
@@ -300,7 +303,7 @@ class AdaViewModel @Inject constructor(
         sendJob = viewModelScope.launch {
             val failed = FailedSend(userId, assistantId, text, photo, stream)
             try {
-                stream().collect { event ->
+                stream().coalesceDeltas().collect { event ->
                     when (event) {
                         is ChatStreamEvent.Delta -> updateAssistant(assistantId) {
                             it.copy(content = it.content + event.text)
@@ -527,11 +530,24 @@ class AdaViewModel @Inject constructor(
         networkMonitor.connectionMessage(context, error)
             ?: error.serverDetail()
 
+    /**
+     * Changes one message. Only that message is copied: the others keep the instances the
+     * list already shows, so a streamed reply doesn't redo every bubble's drinks.
+     */
     private fun updateAssistant(id: Long, block: (AdaMessage) -> AdaMessage) {
-        transcript = transcript.map { message ->
-            if (message.id == id) block(message) else message
+        val index = transcript.indexOfLast { it.id == id }
+        if (index < 0) return
+        val updated = block(transcript[index])
+        transcript = transcript.replacing(index, updated)
+        val ids = savedIds
+        setState {
+            val shown = if (messages.size == transcript.size && messages[index].id == id) {
+                messages.replacing(index, updated.withSaved(ids))
+            } else {
+                transcript.map { it.withSaved(ids) }
+            }
+            copy(messages = shown)
         }
-        publishMessages()
     }
 
     private fun publishMessages() {
@@ -598,6 +614,54 @@ internal fun reconcileDrafts(messages: List<AdaMessage>, recipes: List<Drink>): 
         }
     }
 }
+
+/**
+ * Joins the text deltas that arrived while the last event was being handled into one, so a
+ * fast stream updates the reply once per batch instead of once per token. Other events pass
+ * through in order, and a failure upstream is thrown here after the events before it.
+ */
+internal fun Flow<ChatStreamEvent>.coalesceDeltas(): Flow<ChatStreamEvent> = flow {
+    coroutineScope {
+        val events = Channel<ChatStreamEvent>(Channel.UNLIMITED)
+        launch {
+            try {
+                this@coalesceDeltas.collect { events.send(it) }
+                events.close()
+            } catch (error: Throwable) {
+                // Closing with the failure lets what arrived before it through first.
+                events.close(error)
+                if (error is CancellationException) throw error
+            }
+        }
+        var held: ChatStreamEvent? = null
+        while (true) {
+            val first = held ?: run {
+                val result = events.receiveCatching()
+                result.exceptionOrNull()?.let { throw it }
+                result.getOrNull()
+            } ?: break
+            held = null
+            if (first !is ChatStreamEvent.Delta) {
+                emit(first)
+                continue
+            }
+            var text: StringBuilder? = null
+            while (true) {
+                val next = events.tryReceive().getOrNull() ?: break
+                if (next is ChatStreamEvent.Delta) {
+                    (text ?: StringBuilder(first.text).also { text = it }).append(next.text)
+                } else {
+                    held = next
+                    break
+                }
+            }
+            emit(text?.let { ChatStreamEvent.Delta(it.toString()) } ?: first)
+        }
+    }
+}
+
+private fun <T> List<T>.replacing(index: Int, item: T): List<T> =
+    toMutableList().also { it[index] = item }
 
 private fun AdaMessage.withSaved(ids: Set<String>): AdaMessage {
     if (drinks.isEmpty()) return this

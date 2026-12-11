@@ -59,10 +59,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -269,6 +271,9 @@ fun AdaScreen(
         modifier = Modifier
             .fillMaxSize()
             .imePadding()
+            // On a tablet or a landscape phone the chat keeps a readable width, centred.
+            .wrapContentWidth(Alignment.CenterHorizontally)
+            .widthIn(max = ChatMaxWidth)
             .testTag("ada_screen"),
     ) {
         // Signed-out users never get here: the app shows the login screen instead.
@@ -416,52 +421,21 @@ private fun AdaTranscript(
                 }
             }
             else -> {
-                LazyColumn(
-                    state = listState,
-                    reverseLayout = true,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .testTag("ada_messages"),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp),
-                    verticalArrangement = Arrangement.Bottom,
-                ) {
-                    val newestId = state.messages.lastOrNull()?.id
-                    val newestFirst = state.messages.asReversed()
-                    // The one recipe a Save or Not now would reach on the server.
-                    val pendingRecipeId = state.messages.lastOrNull { it.recipe != null }?.id
-                    itemsIndexed(newestFirst, key = { _, message -> message.id }) { index, message ->
-                        // Newest first: index - 1 is the message after this one, index + 1 the one before.
-                        AdaMessageRow(
-                            message = message,
-                            continuesRun = newestFirst.getOrNull(index + 1)?.role == message.role,
-                            endsRun = newestFirst.getOrNull(index - 1)?.role != message.role,
-                            onDrinkClick = onDrinkClick,
-                            onToggleSaved = onToggleSaved,
-                            // Only the newest reply pages; older ones would page the wrong search.
-                            onShowMore = { onShowMore(message.id) }.takeIf { message.id == newestId && !state.sending },
-                            canAnswerRecipe = !state.sending,
-                            recipePending = message.id == pendingRecipeId,
-                            onSaveRecipe = { onSaveRecipe(message.id) },
-                            onDropRecipe = { onDropRecipe(message.id) },
-                            onOpenRecipe = { onOpenRecipe(message.id) },
-                            onEditRecipe = { onEditRecipe(message.id) },
-                        )
-                    }
-                    if (state.loadingOlder) {
-                        item(key = "ada_loading_older") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 8.dp)
-                                    .testTag("ada_loading_older"),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                            }
-                        }
-                    }
-                }
+                // Its own composable, so typing in the composer doesn't recompose the messages.
+                AdaMessageList(
+                    messages = state.messages,
+                    sending = state.sending,
+                    loadingOlder = state.loadingOlder,
+                    listState = listState,
+                    onDrinkClick = onDrinkClick,
+                    onToggleSaved = onToggleSaved,
+                    onShowMore = onShowMore,
+                    onSaveRecipe = onSaveRecipe,
+                    onDropRecipe = onDropRecipe,
+                    onOpenRecipe = onOpenRecipe,
+                    onEditRecipe = onEditRecipe,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
         if (state.outOfCredits) {
@@ -544,6 +518,68 @@ private fun AdaTranscript(
             onSend = onSend,
             onToggleVoice = onToggleVoice,
         )
+    }
+}
+
+@Composable
+private fun AdaMessageList(
+    messages: List<AdaMessage>,
+    sending: Boolean,
+    loadingOlder: Boolean,
+    listState: LazyListState,
+    onDrinkClick: (Drink) -> Unit,
+    onToggleSaved: (Drink) -> Unit,
+    onShowMore: (messageId: Long) -> Unit,
+    onSaveRecipe: (messageId: Long) -> Unit,
+    onDropRecipe: (messageId: Long) -> Unit,
+    onOpenRecipe: (messageId: Long) -> Unit,
+    onEditRecipe: (messageId: Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        state = listState,
+        reverseLayout = true,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("ada_messages"),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.Bottom,
+    ) {
+        val newestId = messages.lastOrNull()?.id
+        val newestFirst = messages.asReversed()
+        // The one recipe a Save or Not now would reach on the server.
+        val pendingRecipeId = messages.lastOrNull { it.recipe != null }?.id
+        itemsIndexed(newestFirst, key = { _, message -> message.id }) { index, message ->
+            // Newest first: index - 1 is the message after this one, index + 1 the one before.
+            AdaMessageRow(
+                message = message,
+                continuesRun = newestFirst.getOrNull(index + 1)?.role == message.role,
+                endsRun = newestFirst.getOrNull(index - 1)?.role != message.role,
+                onDrinkClick = onDrinkClick,
+                onToggleSaved = onToggleSaved,
+                // Only the newest reply pages; older ones would page the wrong search.
+                onShowMore = { onShowMore(message.id) }.takeIf { message.id == newestId && !sending },
+                canAnswerRecipe = !sending,
+                recipePending = message.id == pendingRecipeId,
+                onSaveRecipe = { onSaveRecipe(message.id) },
+                onDropRecipe = { onDropRecipe(message.id) },
+                onOpenRecipe = { onOpenRecipe(message.id) },
+                onEditRecipe = { onEditRecipe(message.id) },
+            )
+        }
+        if (loadingOlder) {
+            item(key = "ada_loading_older") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp)
+                        .testTag("ada_loading_older"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                }
+            }
+        }
     }
 }
 
@@ -648,7 +684,8 @@ private fun AdaComposer(
         ),
     ) {
         Row(
-            modifier = Modifier.padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            // 48 dp buttons need less padding to keep the bubble about as tall as before.
+            modifier = Modifier.padding(start = 2.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
             AttachPhotoButton(
@@ -745,7 +782,11 @@ private fun adaBubbleFill(): Color {
 }
 
 private val ComposerRadius = 24.dp
-private val ComposerButtonSize = 36.dp
+/** The composer's buttons and field are at least a 48 dp touch target. */
+private val ComposerButtonSize = 48.dp
+
+/** The chat's widest; wider windows centre it. */
+private val ChatMaxWidth = 720.dp
 
 @Composable
 private fun AdaAvatar(
@@ -851,10 +892,14 @@ private fun AdaMessageRow(
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                                 if (message.content.isNotEmpty()) {
+                                    // Parsed again only when the text changes, not on every recomposition.
+                                    val text = remember(message.content, fromUser) {
+                                        // Ada marks drink names in bold; what the user typed stays as typed.
+                                        if (fromUser) AnnotatedString(message.content) else boldMarkdown(message.content)
+                                    }
                                     SelectionContainer {
                                         Text(
-                                            // Ada marks drink names in bold; what the user typed stays as typed.
-                                            text = if (fromUser) AnnotatedString(message.content) else boldMarkdown(message.content),
+                                            text = text,
                                             style = MaterialTheme.typography.bodyLarge,
                                         )
                                     }

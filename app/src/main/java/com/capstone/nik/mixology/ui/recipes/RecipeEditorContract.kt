@@ -82,6 +82,30 @@ data class RecipeErrors(
             ingredients.isEmpty() && measures.isEmpty()
 }
 
+/** A field the editor can move the cursor to. */
+sealed interface RecipeField {
+    data object Name : RecipeField
+    data object Glass : RecipeField
+    data object Category : RecipeField
+    data class Ingredient(val key: Long) : RecipeField
+    data class Measure(val key: Long) : RecipeField
+    data object Instructions : RecipeField
+}
+
+/** The first field with an error, top to bottom as the form shows them, or null. */
+fun RecipeErrors.firstInvalid(form: RecipeForm): RecipeField? = when {
+    name != null -> RecipeField.Name
+    glass != null -> RecipeField.Glass
+    category != null -> RecipeField.Category
+    else -> form.ingredients.firstNotNullOfOrNull { row ->
+        when {
+            row.key in ingredients -> RecipeField.Ingredient(row.key)
+            row.key in measures -> RecipeField.Measure(row.key)
+            else -> null
+        }
+    } ?: RecipeField.Instructions.takeIf { instructions != null }
+}
+
 /** Checks [form] against [RecipeLimits]; blank ingredient rows are ignored. */
 fun validateRecipe(form: RecipeForm): RecipeErrors {
     fun tooLong(value: String, max: Int): FieldError? =
@@ -122,6 +146,11 @@ data class RecipeEditorUiState(
     val source: String? = null,
     /** Shown once the user has tried to save. */
     val errors: RecipeErrors = RecipeErrors(),
+    /**
+     * Counts saves stopped by a field error; each new count moves the cursor to the first
+     * invalid field.
+     */
+    val invalidSaves: Int = 0,
     val saving: Boolean = false,
     val dirty: Boolean = false,
     /** The server's message, or empty for a generic one. */

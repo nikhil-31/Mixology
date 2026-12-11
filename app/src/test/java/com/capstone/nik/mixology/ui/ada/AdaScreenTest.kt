@@ -1,7 +1,10 @@
 package com.capstone.nik.mixology.ui.ada
 
 import android.app.Application
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -23,6 +26,23 @@ class AdaScreenTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun composerButtons_areFullTouchTargets() {
+        show(AdaUiState(signedIn = true))
+
+        for (tag in listOf("ada_attach_photo", "ada_mic", "ada_send")) {
+            composeRule.onNodeWithTag(tag).assertHeightIsEqualTo(48.dp).assertWidthIsEqualTo(48.dp)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w1024dp-h768dp-xhdpi")
+    fun wideWindow_keepsTheChatAtAReadableWidth() {
+        show(AdaUiState(signedIn = true))
+
+        composeRule.onNodeWithTag("ada_screen").assertWidthIsEqualTo(720.dp)
+    }
 
     @Test
     fun mic_hiddenWithoutSpeechRecognition() {

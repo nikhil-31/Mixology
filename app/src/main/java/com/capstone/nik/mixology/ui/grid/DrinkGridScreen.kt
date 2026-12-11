@@ -80,8 +80,7 @@ fun DrinkGridRoute(
             is DrinkGridEffect.OpenDrink -> onDrinkClick(effect.drink)
             is DrinkGridEffect.Unsaved -> {
                 val result = snackbarHostState.showSnackbar(
-                    // TODO(strings): saved_removed, "Removed %1$s from Saved"
-                    message = "Removed ${effect.drink.name} from Saved",
+                    message = context.getString(R.string.saved_removed, effect.drink.name),
                     actionLabel = context.getString(R.string.action_undo),
                     duration = SnackbarDuration.Short,
                 )

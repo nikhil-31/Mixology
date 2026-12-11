@@ -294,7 +294,15 @@ class RecipeEditorViewModel @Inject constructor(
         submitted = true
         val errors = validateRecipe(state.form)
         val atLimit = !state.editing && recipes.recipes.value.size >= RecipeRepository.MAX_RECIPES
-        setState { copy(errors = errors, atRecipeLimit = atLimit, error = null, connectionError = null) }
+        setState {
+            copy(
+                errors = errors,
+                atRecipeLimit = atLimit,
+                error = null,
+                connectionError = null,
+                invalidSaves = if (errors.isEmpty) invalidSaves else invalidSaves + 1,
+            )
+        }
         if (!errors.isEmpty || atLimit) return
 
         val form = state.form

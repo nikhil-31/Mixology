@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -49,12 +51,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -63,6 +69,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -134,6 +141,17 @@ fun RecipeEditorScreen(
     val launchPicker = {
         pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
+    val focus = remember { RecipeFieldFocus() }
+    // A save stopped by an error puts the cursor in the first field to fix. The count already
+    // handled is saved, so a rotation doesn't move the cursor again.
+    var handledInvalidSaves by rememberSaveable { mutableIntStateOf(state.invalidSaves) }
+    LaunchedEffect(state.invalidSaves) {
+        if (state.invalidSaves == handledInvalidSaves) return@LaunchedEffect
+        handledInvalidSaves = state.invalidSaves
+        val field = errors.firstInvalid(form) ?: return@LaunchedEffect
+        // Not attached when the form isn't showing; nothing to focus then.
+        runCatching { focus.requester(field).requestFocus() }
+    }
 
     Scaffold(containerColor = MaterialTheme.colorScheme.surface) { padding ->
         Column(
@@ -191,7 +209,11 @@ fun RecipeEditorScreen(
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
+                    // Wide windows centre the form at a comfortable width.
+                    .wrapContentWidth(Alignment.CenterHorizontally)
+                    .widthIn(max = FormMaxWidth)
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -234,6 +256,7 @@ fun RecipeEditorScreen(
                     onValueChange = { onIntent(RecipeEditorIntent.NameChanged(it)) },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .focusRequester(focus.requester(RecipeField.Name))
                         .testTag("recipe_name"),
                     label = { Text(stringResource(R.string.recipe_name)) },
                     singleLine = true,
@@ -265,6 +288,7 @@ fun RecipeEditorScreen(
                     onValueChange = { onIntent(RecipeEditorIntent.GlassChanged(it)) },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .focusRequester(focus.requester(RecipeField.Glass))
                         .testTag("recipe_glass"),
                     label = { Text(stringResource(R.string.recipe_glass)) },
                     singleLine = true,
@@ -280,6 +304,7 @@ fun RecipeEditorScreen(
                     onValueChange = { onIntent(RecipeEditorIntent.CategoryChanged(it)) },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .focusRequester(focus.requester(RecipeField.Category))
                         .testTag("recipe_category"),
                     label = { Text(stringResource(R.string.recipe_category)) },
                     singleLine = true,
@@ -301,6 +326,8 @@ fun RecipeEditorScreen(
                         canMoveUp = index > 0,
                         canMoveDown = index < form.ingredients.lastIndex,
                         onIntent = onIntent,
+                        ingredientFocus = focus.requester(RecipeField.Ingredient(row.key)),
+                        measureFocus = focus.requester(RecipeField.Measure(row.key)),
                     )
                 }
                 if (state.canAddIngredient) {
@@ -324,6 +351,7 @@ fun RecipeEditorScreen(
                     onValueChange = { onIntent(RecipeEditorIntent.InstructionsChanged(it)) },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .focusRequester(focus.requester(RecipeField.Instructions))
                         .testTag("recipe_instructions"),
                     label = { Text(stringResource(R.string.recipe_instructions)) },
                     minLines = 4,
@@ -470,6 +498,8 @@ private fun IngredientEditorRow(
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     onIntent: (RecipeEditorIntent) -> Unit,
+    ingredientFocus: FocusRequester = remember { FocusRequester() },
+    measureFocus: FocusRequester = remember { FocusRequester() },
 ) {
     Row(
         modifier = Modifier
@@ -481,7 +511,9 @@ private fun IngredientEditorRow(
         OutlinedTextField(
             value = row.ingredient,
             onValueChange = { onIntent(RecipeEditorIntent.IngredientChanged(row.key, it)) },
-            modifier = Modifier.weight(1.4f),
+            modifier = Modifier
+                .weight(1.4f)
+                .focusRequester(ingredientFocus),
             label = { Text(stringResource(R.string.recipe_ingredient)) },
             singleLine = true,
             isError = ingredientError != null,
@@ -494,7 +526,9 @@ private fun IngredientEditorRow(
         OutlinedTextField(
             value = row.measure,
             onValueChange = { onIntent(RecipeEditorIntent.MeasureChanged(row.key, it)) },
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .focusRequester(measureFocus),
             label = { Text(stringResource(R.string.recipe_measure)) },
             singleLine = true,
             isError = measureError != null,
@@ -598,3 +632,13 @@ private val RecipeType.labelRes: Int
         RecipeType.NON_ALCOHOLIC -> R.string.recipe_type_non_alcoholic
         RecipeType.OPTIONAL -> R.string.recipe_type_optional
     }
+
+/** The form's widest; wider windows centre it. */
+private val FormMaxWidth: Dp = 640.dp
+
+/** One [FocusRequester] per field, made when first asked for. */
+private class RecipeFieldFocus {
+    private val requesters = mutableMapOf<RecipeField, FocusRequester>()
+
+    fun requester(field: RecipeField): FocusRequester = requesters.getOrPut(field) { FocusRequester() }
+}

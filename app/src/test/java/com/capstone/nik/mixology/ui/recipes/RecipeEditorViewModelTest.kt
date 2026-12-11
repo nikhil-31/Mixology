@@ -159,6 +159,38 @@ class RecipeEditorViewModelTest {
     }
 
     @Test
+    fun eachSaveStoppedByAnErrorAsksForTheFirstInvalidField() {
+        viewModel.onIntent(RecipeEditorIntent.Bind(null))
+        assertEquals(0, viewModel.state.value.invalidSaves)
+
+        viewModel.onIntent(RecipeEditorIntent.Save)
+        viewModel.onIntent(RecipeEditorIntent.Save)
+        assertEquals(2, viewModel.state.value.invalidSaves)
+        val state = viewModel.state.value
+        assertEquals(RecipeField.Name, state.errors.firstInvalid(state.form))
+
+        // Typing keeps the errors live but doesn't ask for focus again.
+        viewModel.onIntent(RecipeEditorIntent.NameChanged("Sour"))
+        assertEquals(2, viewModel.state.value.invalidSaves)
+    }
+
+    @Test
+    fun theFirstInvalidFieldFollowsTheFormsOrder() {
+        val rows = listOf(IngredientField(5, "Gin", "m".repeat(RecipeLimits.MEASURE + 1)), IngredientField(2, "", "1 oz"))
+        val form = RecipeForm(name = "Fine", ingredients = rows, instructions = "i".repeat(RecipeLimits.INSTRUCTIONS + 1))
+        val errors = validateRecipe(form)
+        // Row 5 is shown first, and only its measure is wrong.
+        assertEquals(RecipeField.Measure(5), errors.firstInvalid(form))
+        assertEquals(RecipeField.Ingredient(2), errors.copy(measures = emptyMap()).firstInvalid(form))
+        assertEquals(
+            RecipeField.Instructions,
+            errors.copy(measures = emptyMap(), ingredients = emptyMap()).firstInvalid(form),
+        )
+        assertEquals(RecipeField.Glass, errors.copy(glass = FieldError.TooLong(1)).firstInvalid(form))
+        assertNull(validateRecipe(RecipeForm(name = "Fine")).firstInvalid(RecipeForm(name = "Fine")))
+    }
+
+    @Test
     fun validateRecipeChecksEveryLimit() {
         val form = RecipeForm(
             name = "n".repeat(RecipeLimits.NAME + 1),

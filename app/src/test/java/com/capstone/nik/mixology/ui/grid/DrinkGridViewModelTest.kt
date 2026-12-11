@@ -164,6 +164,60 @@ class DrinkGridViewModelTest {
         assertTrue(persisted)
     }
 
+    @Test
+    fun swipeUnsave_offersUndo_andUndoSavesItAgain() = runTest {
+        val drink = loadedDrink(saved = false)
+        repository.save(drink)
+        assertTrue(repository.getSavedSync().any { it.id == "1" })
+
+        viewModel.effects.test {
+            viewModel.onIntent(DrinkGridIntent.SwipeUnsave(drink.copy(saved = true)))
+            assertEquals("1", (awaitItem() as DrinkGridEffect.Unsaved).drink.id)
+        }
+        assertFalse(repository.getSavedSync().any { it.id == "1" })
+
+        viewModel.onIntent(DrinkGridIntent.UndoUnsave(drink.copy(saved = true)))
+        assertTrue(repository.getSavedSync().any { it.id == "1" })
+        assertEquals(
+            listOf(EVENT_REMOVE_FROM_WISHLIST, FirebaseAnalytics.Event.ADD_TO_WISHLIST),
+            analytics.recorded.map { it.name },
+        )
+    }
+
+    @Test
+    fun swipeUnsave_ofADrinkThatIsNotSaved_doesNothing() = runTest {
+        viewModel.effects.test {
+            viewModel.onIntent(DrinkGridIntent.SwipeUnsave(loadedDrink(saved = false)))
+            expectNoEvents()
+        }
+        assertTrue(analytics.recorded.isEmpty())
+    }
+
+    @Test
+    fun refresh_onACatalogFilter_fetchesAgain_andEndsRefreshing() = runTest {
+        service.ingredient = CocktailDbResponse(listOf(cocktailDrink("1", "Gin Fizz")))
+        viewModel.onIntent(DrinkGridIntent.Bind(DrinkFilter.GIN))
+        viewModel.state.test {
+            awaitItemUntil { it.drinks.isNotEmpty() && !it.loading }
+            service.ingredient = CocktailDbResponse(
+                listOf(cocktailDrink("1", "Gin Fizz"), cocktailDrink("2", "Gin Sour")),
+            )
+            viewModel.onIntent(DrinkGridIntent.Refresh)
+            awaitItemUntil { it.refreshing }
+            val refreshed = awaitItemUntil { !it.refreshing && it.drinks.size == 2 }
+            assertFalse(refreshed.loading)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun refresh_onSaved_endsRefreshing() = runTest {
+        viewModel.onIntent(DrinkGridIntent.Bind(DrinkFilter.SAVED))
+        viewModel.onIntent(DrinkGridIntent.Refresh)
+        assertFalse(viewModel.state.value.refreshing)
+        assertFalse(viewModel.state.value.loading)
+    }
+
     private fun loadedDrink(saved: Boolean) = cocktailDrink("1", "Gin Fizz").toDrink()!!.copy(saved = saved)
 }
 

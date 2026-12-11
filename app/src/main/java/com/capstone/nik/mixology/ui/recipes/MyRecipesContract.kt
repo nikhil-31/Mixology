@@ -5,6 +5,8 @@ import com.capstone.nik.mixology.data.Drink
 data class MyRecipesUiState(
     val recipes: List<Drink> = emptyList(),
     val loading: Boolean = false,
+    /** A pull to refresh is waiting on the server. */
+    val refreshing: Boolean = false,
     /** The list has come back from the server at least once. */
     val loaded: Boolean = false,
     val listView: Boolean = false,
@@ -33,6 +35,8 @@ internal fun filterRecipes(recipes: List<Drink>, query: String): List<Drink> {
 
 sealed interface MyRecipesIntent {
     data object Retry : MyRecipesIntent
+    /** Pull to refresh: the list again from the server. */
+    data object Refresh : MyRecipesIntent
     data class QueryChanged(val query: String) : MyRecipesIntent
     data class OpenRecipe(val recipe: Drink) : MyRecipesIntent
     data object AddRecipe : MyRecipesIntent

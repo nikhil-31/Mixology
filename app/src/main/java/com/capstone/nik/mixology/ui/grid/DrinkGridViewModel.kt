@@ -49,6 +49,9 @@ class DrinkGridViewModel @Inject constructor(
             DrinkGridIntent.ToggleListView -> toggleListView()
             is DrinkGridIntent.QueryChanged -> setState { copy(query = intent.query) }
             DrinkGridIntent.Retry -> refresh(currentState.filter)
+            DrinkGridIntent.Refresh -> pullToRefresh()
+            is DrinkGridIntent.SwipeUnsave -> swipeUnsave(intent.drink)
+            is DrinkGridIntent.UndoUnsave -> undoUnsave(intent.drink)
         }
     }
 
@@ -77,17 +80,62 @@ class DrinkGridViewModel @Inject constructor(
         }
     }
 
+    private fun swipeUnsave(drink: Drink) {
+        if (!drink.saved) return
+        viewModelScope.launch {
+            repository.unsave(drink.id)
+            analytics.logSaveDrink(drink.id, drink.name, saved = false)
+            sendEffect(DrinkGridEffect.Unsaved(drink))
+        }
+    }
+
+    private fun undoUnsave(drink: Drink) {
+        viewModelScope.launch {
+            repository.save(drink.copy(saved = true))
+            analytics.logSaveDrink(drink.id, drink.name, saved = true)
+        }
+    }
+
+    private fun pullToRefresh() {
+        val filter = currentState.filter
+        if (!filter.canRefresh || currentState.refreshing) return
+        setState { copy(refreshing = true) }
+        viewModelScope.launch {
+            try {
+                if (filter.showEmptySaved) {
+                    syncSaved()
+                } else {
+                    refresh(filter)?.join()
+                }
+            } finally {
+                setState { copy(refreshing = false) }
+            }
+        }
+    }
+
+    private suspend fun syncSaved() {
+        try {
+            repository.syncSaved(force = true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to sync saved drinks", e)
+            if (networkMonitor.connectionError(e) == null) recordCrash(e, "Failed to sync saved drinks")
+            sendEffect(DrinkGridEffect.ShowMessageRes(networkMonitor.errorMessageRes(e, R.string.network_error)))
+        }
+    }
+
     private fun toggleListView() {
         val listView = !currentState.listView
         DrinkViewPreferences.setListView(context, listView)
         setState { copy(listView = listView) }
     }
 
-    private fun refresh(filter: DrinkFilter) {
-        if (filter.kind == null || filter.query == null) return
+    private fun refresh(filter: DrinkFilter): Job? {
+        if (filter.kind == null || filter.query == null) return null
         refreshJob?.cancel()
         setState { copy(loading = true, connectionError = null, failed = false) }
-        refreshJob = viewModelScope.launch {
+        val job = viewModelScope.launch {
             try {
                 repository.fetchAndCache(filter)
                 setState { copy(loading = false) }
@@ -106,6 +154,8 @@ class DrinkGridViewModel @Inject constructor(
                 }
             }
         }
+        refreshJob = job
+        return job
     }
 
     companion object {

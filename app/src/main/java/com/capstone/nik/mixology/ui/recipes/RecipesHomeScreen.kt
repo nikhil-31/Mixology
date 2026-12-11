@@ -29,7 +29,7 @@ import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +37,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -58,6 +59,9 @@ import com.capstone.nik.mixology.R
 import com.capstone.nik.mixology.data.Drink
 import com.capstone.nik.mixology.ui.components.DrinkImage
 import com.capstone.nik.mixology.ui.components.EmptyState
+import com.capstone.nik.mixology.ui.components.LocalCollapsingHeader
+import com.capstone.nik.mixology.ui.components.SectionCardsSkeleton
+import com.capstone.nik.mixology.ui.components.collapsingHeaderScroll
 import com.capstone.nik.mixology.ui.mvi.CollectMviEffects
 import java.util.Locale
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -86,15 +90,20 @@ fun RecipesHomeRoute(
     RecipesHomeScreen(state = state, onIntent = viewModel::onIntent)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RecipesHomeScreen(
     state: RecipesHomeUiState,
     onIntent: (RecipesHomeIntent) -> Unit,
 ) {
-    Box(modifier = Modifier.fillMaxSize().testTag("recipes_home")) {
+    PullToRefreshBox(
+        isRefreshing = state.refreshing,
+        onRefresh = { onIntent(RecipesHomeIntent.Refresh) },
+        modifier = Modifier.fillMaxSize().testTag("recipes_home"),
+    ) {
         when {
-            state.isEmpty && (state.loading || !state.loaded) -> CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.Center).testTag("recipes_home_loading"),
+            state.isEmpty && (state.loading || !state.loaded) -> SectionCardsSkeleton(
+                modifier = Modifier.testTag("recipes_home_loading"),
             )
             state.isEmpty && state.error != null -> EmptyState(
                 icon = Icons.Outlined.CloudOff,
@@ -140,12 +149,15 @@ private fun RecipesHomeContent(
     ScrollToTopOnReselect(listState)
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().testTag("recipes_home_list"),
+        modifier = Modifier
+            .fillMaxSize()
+            .collapsingHeaderScroll(LocalCollapsingHeader.current)
+            .testTag("recipes_home_list"),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (state.error != null) {
-            item(key = "error") {
+            item(key = "error", contentType = "error") {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -167,17 +179,17 @@ private fun RecipesHomeContent(
             }
         }
         if (slides.isNotEmpty()) {
-            item(key = "hero") {
+            item(key = "hero", contentType = "hero_carousel") {
                 RecipeHeroCarousel(slides = slides, onOpen = { onIntent(RecipesHomeIntent.OpenDrink(it)) })
             }
         } else {
             featured?.let { drink ->
-                item(key = "hero") {
+                item(key = "hero", contentType = "hero_card") {
                     RecipeHeroCard(drink = drink, onClick = { onIntent(RecipesHomeIntent.OpenDrink(drink)) })
                 }
             }
         }
-        item(key = "mine") {
+        item(key = "mine", contentType = "section") {
             RecipeSectionCard(
                 title = stringResource(R.string.my_recipes_title),
                 drinks = state.mine.take(RECIPES_HOME_ROW_LIMIT),
@@ -202,7 +214,7 @@ private fun RecipesHomeContent(
             }
         }
         if (state.saved.isNotEmpty()) {
-            item(key = "saved") {
+            item(key = "saved", contentType = "section") {
                 RecipeSectionCard(
                     title = stringResource(R.string.nav_bottom_saved),
                     drinks = state.saved.take(RECIPES_HOME_ROW_LIMIT),

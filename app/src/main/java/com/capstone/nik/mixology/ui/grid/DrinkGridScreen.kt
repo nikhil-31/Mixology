@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -18,19 +17,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -46,12 +48,16 @@ import com.capstone.nik.mixology.data.Drink
 import com.capstone.nik.mixology.data.DrinkFilter
 import com.capstone.nik.mixology.ui.components.ConnectionErrorState
 import com.capstone.nik.mixology.ui.components.DrinkCard
+import com.capstone.nik.mixology.ui.components.DrinkGridColumns
 import com.capstone.nik.mixology.ui.components.DrinkListItem
 import com.capstone.nik.mixology.ui.components.DrinkResultsHeader
 import com.capstone.nik.mixology.ui.components.DrinkResultsNoMatches
+import com.capstone.nik.mixology.ui.components.DrinkResultsSkeleton
 import com.capstone.nik.mixology.ui.components.EmptyState
+import com.capstone.nik.mixology.ui.components.LocalCollapsingHeader
 import com.capstone.nik.mixology.ui.components.SavedDrinkCardAspectRatio
 import com.capstone.nik.mixology.ui.components.bleedHorizontally
+import com.capstone.nik.mixology.ui.components.collapsingHeaderScroll
 import com.capstone.nik.mixology.ui.mvi.CollectMviEffects
 
 @Composable
@@ -72,6 +78,17 @@ fun DrinkGridRoute(
             is DrinkGridEffect.ShowMessage -> snackbarHostState.showSnackbar(effect.text)
             is DrinkGridEffect.ShowMessageRes -> snackbarHostState.showSnackbar(context.getString(effect.resId))
             is DrinkGridEffect.OpenDrink -> onDrinkClick(effect.drink)
+            is DrinkGridEffect.Unsaved -> {
+                val result = snackbarHostState.showSnackbar(
+                    // TODO(strings): saved_removed, "Removed %1$s from Saved"
+                    message = "Removed ${effect.drink.name} from Saved",
+                    actionLabel = context.getString(R.string.action_undo),
+                    duration = SnackbarDuration.Short,
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    viewModel.onIntent(DrinkGridIntent.UndoUnsave(effect.drink))
+                }
+            }
         }
     }
 
@@ -88,9 +105,13 @@ fun DrinkGridRoute(
         connectionError = state.connectionError,
         failed = state.failed,
         onRetry = { viewModel.onIntent(DrinkGridIntent.Retry) },
+        refreshing = state.refreshing,
+        onRefresh = { viewModel.onIntent(DrinkGridIntent.Refresh) },
+        onSwipeUnsave = { viewModel.onIntent(DrinkGridIntent.SwipeUnsave(it)) },
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DrinkGridScreen(
     filter: DrinkFilter,
@@ -105,9 +126,14 @@ fun DrinkGridScreen(
     connectionError: ConnectionError? = null,
     failed: Boolean = false,
     onRetry: () -> Unit = {},
+    refreshing: Boolean = false,
+    onRefresh: () -> Unit = {},
+    /** A swipe on a Saved row; the route offers Undo. */
+    onSwipeUnsave: (Drink) -> Unit = onToggleSaved,
 ) {
     val saved = filter.showEmptySaved
-    val visible = if (saved) filterSavedDrinks(drinks, query) else drinks
+    // Filtering runs once per list or query change, not on every recomposition.
+    val visible = remember(drinks, query, saved) { if (saved) filterSavedDrinks(drinks, query) else drinks }
     val emptySaved = saved && drinks.isEmpty()
     val noMatches = saved && drinks.isNotEmpty() && visible.isEmpty()
     val showList = saved && listView
@@ -123,73 +149,89 @@ fun DrinkGridScreen(
             modifier = modifier,
         )
     }
-    when {
-        emptySaved -> Column(modifier = Modifier.fillMaxSize()) {
-            header(Modifier)
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                EmptyState(
-                    icon = Icons.Outlined.FavoriteBorder,
-                    title = stringResource(R.string.saved_empty_title),
-                    body = stringResource(R.string.saved_empty_body),
+    val collapsingHeader = LocalCollapsingHeader.current
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        when {
+            emptySaved -> Column(modifier = Modifier.fillMaxSize()) {
+                header(Modifier)
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    EmptyState(
+                        icon = Icons.Outlined.FavoriteBorder,
+                        title = stringResource(R.string.saved_empty_title),
+                        body = stringResource(R.string.saved_empty_body),
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
+            }
+            // Loading and errors only take the screen while there is nothing cached to show.
+            !saved && drinks.isEmpty() && connectionError != null -> Box(modifier = Modifier.fillMaxSize()) {
+                ConnectionErrorState(
+                    error = connectionError,
+                    onRetry = onRetry,
                     modifier = Modifier.align(Alignment.Center),
                 )
             }
-        }
-        // Loading and errors only take the screen while there is nothing cached to show.
-        !saved && drinks.isEmpty() && connectionError != null -> Box(modifier = Modifier.fillMaxSize()) {
-            ConnectionErrorState(
-                error = connectionError,
-                onRetry = onRetry,
-                modifier = Modifier.align(Alignment.Center),
-            )
-        }
-        !saved && drinks.isEmpty() && failed -> Box(modifier = Modifier.fillMaxSize()) {
-            EmptyState(
-                icon = Icons.Outlined.CloudOff,
-                title = stringResource(R.string.network_error),
-                modifier = Modifier.align(Alignment.Center).testTag("drink_grid_error"),
-                action = {
-                    TextButton(onClick = onRetry) { Text(stringResource(R.string.action_retry)) }
-                },
-            )
-        }
-        !saved && drinks.isEmpty() && loading -> Box(modifier = Modifier.fillMaxSize()) {
-            CircularProgressIndicator(modifier = Modifier.align(Alignment.Center).testTag("drink_grid_loading"))
-        }
-        showList -> LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 50.dp),
-        ) {
-            item(key = HEADER_KEY) { header(Modifier) }
-            if (noMatches) {
-                item(key = NO_MATCHES_KEY) { DrinkResultsNoMatches() }
+            !saved && drinks.isEmpty() && failed -> Box(modifier = Modifier.fillMaxSize()) {
+                EmptyState(
+                    icon = Icons.Outlined.CloudOff,
+                    title = stringResource(R.string.network_error),
+                    modifier = Modifier.align(Alignment.Center).testTag("drink_grid_error"),
+                    action = {
+                        TextButton(onClick = onRetry) { Text(stringResource(R.string.action_retry)) }
+                    },
+                )
             }
-            lazyListItems(visible, key = { it.id }) { item ->
-                SwipeUnsaveRow(drink = item, onDrinkClick = onDrinkClick, onToggleSaved = onToggleSaved)
-            }
-        }
-        else -> LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(GridGutter, GridGutter, GridGutter, 50.dp),
-            horizontalArrangement = Arrangement.spacedBy(GridGutter),
-            verticalArrangement = Arrangement.spacedBy(GridGutter),
-        ) {
-            if (saved) {
-                item(key = HEADER_KEY, span = { GridItemSpan(maxLineSpan) }) {
-                    header(Modifier.bleedHorizontally(GridGutter))
+            !saved && drinks.isEmpty() && loading -> DrinkResultsSkeleton(
+                listView = false,
+                gutter = GridGutter,
+                modifier = Modifier.testTag("drink_grid_loading"),
+            )
+            showList -> LazyColumn(
+                modifier = Modifier.fillMaxSize().collapsingHeaderScroll(collapsingHeader),
+                contentPadding = PaddingValues(bottom = 50.dp),
+            ) {
+                item(key = HEADER_KEY, contentType = HEADER_KEY) { header(Modifier) }
+                if (noMatches) {
+                    item(key = NO_MATCHES_KEY, contentType = NO_MATCHES_KEY) { DrinkResultsNoMatches() }
+                }
+                lazyListItems(visible, key = { it.id }, contentType = { DRINK_TYPE }) { item ->
+                    SwipeUnsaveRow(
+                        drink = item,
+                        onDrinkClick = onDrinkClick,
+                        onToggleSaved = onToggleSaved,
+                        onSwipeUnsave = onSwipeUnsave,
+                    )
                 }
             }
-            if (noMatches) {
-                item(key = NO_MATCHES_KEY, span = { GridItemSpan(maxLineSpan) }) { DrinkResultsNoMatches() }
-            }
-            items(visible, key = { it.id }) { item ->
-                DrinkCard(
-                    item = item,
-                    onClick = { onDrinkClick(item) },
-                    onToggleSaved = { onToggleSaved(item) },
-                    posterAspectRatio = if (saved) SavedDrinkCardAspectRatio else 1f,
-                )
+            else -> LazyVerticalGrid(
+                columns = DrinkGridColumns,
+                modifier = Modifier.fillMaxSize().collapsingHeaderScroll(collapsingHeader),
+                contentPadding = PaddingValues(GridGutter, GridGutter, GridGutter, 50.dp),
+                horizontalArrangement = Arrangement.spacedBy(GridGutter),
+                verticalArrangement = Arrangement.spacedBy(GridGutter),
+            ) {
+                if (saved) {
+                    item(key = HEADER_KEY, span = { GridItemSpan(maxLineSpan) }, contentType = HEADER_KEY) {
+                        header(Modifier.bleedHorizontally(GridGutter))
+                    }
+                }
+                if (noMatches) {
+                    item(key = NO_MATCHES_KEY, span = { GridItemSpan(maxLineSpan) }, contentType = NO_MATCHES_KEY) {
+                        DrinkResultsNoMatches()
+                    }
+                }
+                items(visible, key = { it.id }, contentType = { DRINK_TYPE }) { item ->
+                    DrinkCard(
+                        item = item,
+                        onClick = { onDrinkClick(item) },
+                        onToggleSaved = { onToggleSaved(item) },
+                        posterAspectRatio = if (saved) SavedDrinkCardAspectRatio else 1f,
+                    )
+                }
             }
         }
     }
@@ -198,6 +240,7 @@ fun DrinkGridScreen(
 private val GridGutter = 6.dp
 private const val HEADER_KEY = "saved_header"
 private const val NO_MATCHES_KEY = "saved_no_matches"
+private const val DRINK_TYPE = "drink"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -205,11 +248,12 @@ private fun SwipeUnsaveRow(
     drink: Drink,
     onDrinkClick: (Drink) -> Unit,
     onToggleSaved: (Drink) -> Unit,
+    onSwipeUnsave: (Drink) -> Unit,
 ) {
     val dismissState = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
             if (value == SwipeToDismissBoxValue.EndToStart && drink.saved) {
-                onToggleSaved(drink)
+                onSwipeUnsave(drink)
                 true
             } else {
                 false

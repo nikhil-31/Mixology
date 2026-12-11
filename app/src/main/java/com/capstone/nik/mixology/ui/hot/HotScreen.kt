@@ -1,10 +1,5 @@
 package com.capstone.nik.mixology.ui.hot
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,14 +24,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocalBar
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -65,7 +63,11 @@ import com.capstone.nik.mixology.ui.components.DrinkCardRailWidth
 import com.capstone.nik.mixology.ui.components.DrinkImage
 import com.capstone.nik.mixology.ui.components.FavoriteButton
 import com.capstone.nik.mixology.ui.components.FavoriteOverlayInset
+import com.capstone.nik.mixology.ui.components.LocalCollapsingHeader
 import com.capstone.nik.mixology.ui.components.SectionHeader
+import com.capstone.nik.mixology.ui.components.collapsingHeaderScroll
+import com.capstone.nik.mixology.ui.components.rememberSkeletonPulse
+import com.capstone.nik.mixology.ui.components.skeleton
 import com.capstone.nik.mixology.ui.mvi.CollectMviEffects
 import com.capstone.nik.mixology.ui.theme.PosterBadge
 
@@ -98,9 +100,11 @@ fun HotRoute(
         onOpenBar = onOpenBar,
         onOpenAda = onOpenAda,
         onRetry = { viewModel.onIntent(HotIntent.Retry) },
+        onRefresh = { viewModel.onIntent(HotIntent.Refresh) },
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HotScreen(
     state: HotUiState,
@@ -110,20 +114,18 @@ fun HotScreen(
     onOpenBar: () -> Unit = {},
     onOpenAda: () -> Unit = {},
     onRetry: () -> Unit = {},
+    onRefresh: () -> Unit = {},
 ) {
-    val categories = state.visibleCategories
-    val featured = featuredDrink(categories)
-    val recent = categories.firstOrNull { it.filter == DrinkFilter.RECENTLY_VIEWED }
-    val fromRecent = featured != null && recent?.drinks?.firstOrNull()?.id == featured.id
-    // The hero already shows the latest recent drink, so the rail skips it.
-    val rails = categories.mapNotNull { category ->
-        if (category.filter == DrinkFilter.RECENTLY_VIEWED && fromRecent) {
-            category.copy(drinks = category.drinks.drop(1)).takeIf { it.drinks.isNotEmpty() }
-        } else {
-            category
-        }
-    }
-    Box(modifier = Modifier.fillMaxSize()) {
+    val layout = remember(state.categories) { hotLayout(state.visibleCategories) }
+    val categories = layout.categories
+    val featured = layout.featured
+    val fromRecent = layout.fromRecent
+    val rails = layout.rails
+    PullToRefreshBox(
+        isRefreshing = state.refreshing,
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize(),
+    ) {
         if (categories.isEmpty() && state.error != null) {
             ConnectionErrorState(
                 error = state.error,
@@ -136,11 +138,12 @@ fun HotScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
+                    .collapsingHeaderScroll(LocalCollapsingHeader.current)
                     .testTag("home_list"),
                 contentPadding = PaddingValues(bottom = 24.dp),
             ) {
                 if (featured != null) {
-                    item(key = "hero") {
+                    item(key = "hero", contentType = "hero") {
                         HomeHero(
                             drink = featured,
                             fromRecent = fromRecent,
@@ -149,10 +152,10 @@ fun HotScreen(
                         )
                     }
                 }
-                item(key = "quick_actions") {
+                item(key = "quick_actions", contentType = "quick_actions") {
                     QuickActions(onOpenBar = onOpenBar, onOpenAda = onOpenAda)
                 }
-                items(rails, key = { it.filter.name }) { category ->
+                items(rails, key = { it.filter.name }, contentType = { "rail" }) { category ->
                     HotCategoryRow(
                         category = category,
                         onDrinkClick = onDrinkClick,
@@ -371,14 +374,8 @@ private fun HotCategoryRow(
 
 @Composable
 private fun HomeSkeleton() {
-    val transition = rememberInfiniteTransition(label = "homeSkeleton")
-    val alpha by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 0.9f,
-        animationSpec = infiniteRepeatable(tween(durationMillis = 900), RepeatMode.Reverse),
-        label = "homeSkeletonAlpha",
-    )
-    val block = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = alpha)
+    val pulse = rememberSkeletonPulse()
+    val block = MaterialTheme.colorScheme.surfaceVariant
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -388,7 +385,7 @@ private fun HomeSkeleton() {
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1.05f)
-                .background(block),
+                .skeleton(pulse, block),
         )
         Row(
             modifier = Modifier
@@ -401,7 +398,7 @@ private fun HomeSkeleton() {
                     modifier = Modifier
                         .weight(1f)
                         .height(108.dp)
-                        .background(block, RoundedCornerShape(16.dp)),
+                        .skeleton(pulse, block, RoundedCornerShape(16.dp)),
                 )
             }
         }
@@ -410,7 +407,7 @@ private fun HomeSkeleton() {
                 modifier = Modifier
                     .padding(start = 16.dp, top = 24.dp, bottom = 12.dp)
                     .size(width = 140.dp, height = 20.dp)
-                    .background(block, RoundedCornerShape(6.dp)),
+                    .skeleton(pulse, block, RoundedCornerShape(6.dp)),
             )
             Row(
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -420,7 +417,7 @@ private fun HomeSkeleton() {
                     Box(
                         modifier = Modifier
                             .size(width = DrinkCardRailWidth, height = DrinkCardRailHeight)
-                            .background(block, RoundedCornerShape(16.dp)),
+                            .skeleton(pulse, block, RoundedCornerShape(16.dp)),
                     )
                 }
             }

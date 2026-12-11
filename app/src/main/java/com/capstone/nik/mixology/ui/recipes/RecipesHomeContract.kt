@@ -14,6 +14,8 @@ data class RecipesHomeUiState(
     val mine: List<Drink> = emptyList(),
     val saved: List<Drink> = emptyList(),
     val loading: Boolean = false,
+    /** A pull to refresh is waiting on the server. */
+    val refreshing: Boolean = false,
     /** My recipes have come back from the server at least once. */
     val loaded: Boolean = false,
     /** The server's message or the connection problem, or empty for a generic one. */
@@ -27,6 +29,8 @@ data class RecipesHomeUiState(
 
 sealed interface RecipesHomeIntent {
     data object Retry : RecipesHomeIntent
+    /** Pull to refresh: my recipes and the saved list again. */
+    data object Refresh : RecipesHomeIntent
     data class OpenDrink(val drink: Drink) : RecipesHomeIntent
     data object AddRecipe : RecipesHomeIntent
     data object ImportRecipe : RecipesHomeIntent

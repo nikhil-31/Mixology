@@ -75,4 +75,19 @@ class MyRecipesViewModelTest {
         viewModel.onIntent(MyRecipesIntent.QueryChanged(""))
         assertEquals("", viewModel.state.value.query)
     }
+
+    @Test
+    fun refresh_loadsAgain_andEndsRefreshing() = runTest {
+        service.failWith = 500
+        val viewModel = MyRecipesViewModel(repository, NetworkMonitor.forTests(online = true), context)
+        assertEquals("Error 500", viewModel.state.value.error)
+
+        service.failWith = null
+        viewModel.onIntent(MyRecipesIntent.Refresh)
+
+        assertNull(viewModel.state.value.error)
+        assertFalse(viewModel.state.value.refreshing)
+        assertFalse(viewModel.state.value.loading)
+        assertTrue(viewModel.state.value.loaded)
+    }
 }

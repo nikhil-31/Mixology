@@ -69,6 +69,32 @@ class SearchScreenTest {
         }
 
         composeRule.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertExists()
+        composeRule.onNodeWithTag("search_loading").assertExists()
+        composeRule.onNodeWithTag("search_progress").assertDoesNotExist()
+    }
+
+    @Test
+    fun loadingOverResults_keepsThemUnderAThinProgressBar() {
+        composeRule.setContent {
+            MixologyTheme {
+                SearchScreen(
+                    state = SearchUiState(
+                        query = "moji",
+                        loading = true,
+                        results = listOf(Drink("11000", "Mojito", "", saved = false)),
+                    ),
+                    snackbarHostState = remember { SnackbarHostState() },
+                    onBack = {},
+                    onSearch = {},
+                    onDrinkClick = {},
+                    onToggleSaved = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Mojito").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_progress").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_loading").assertDoesNotExist()
     }
 
     @Test

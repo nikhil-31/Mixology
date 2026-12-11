@@ -13,6 +13,8 @@ import com.capstone.nik.mixology.ui.mvi.MviViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -43,6 +45,7 @@ class RecipesHomeViewModel @Inject constructor(
     override fun onIntent(intent: RecipesHomeIntent) {
         when (intent) {
             RecipesHomeIntent.Retry -> load(retry = true)
+            RecipesHomeIntent.Refresh -> load(retry = true, fromUser = true)
             is RecipesHomeIntent.OpenDrink -> sendEffect(RecipesHomeEffect.OpenDrink(intent.drink))
             RecipesHomeIntent.AddRecipe -> sendEffect(RecipesHomeEffect.OpenEditor)
             RecipesHomeIntent.ImportRecipe -> sendEffect(RecipesHomeEffect.OpenImport)
@@ -51,24 +54,36 @@ class RecipesHomeViewModel @Inject constructor(
         }
     }
 
-    /** [retry]: after a failure or a reconnect, so the saved list is asked for even if it just was. */
-    private fun load(retry: Boolean = false) {
+    /**
+     * [retry]: after a failure, a reconnect or a pull, so the saved list is asked for even if it
+     * just was. [fromUser]: a pull to refresh, which shows its own indicator until both are back.
+     */
+    private fun load(retry: Boolean = false, fromUser: Boolean = false) {
         if (currentState.loading) return
-        setState { copy(loading = true, error = null) }
+        setState { copy(loading = true, refreshing = fromUser, error = null) }
         viewModelScope.launch { syncBar() }
         viewModelScope.launch {
-            try {
-                recipes.load()
-                drinks.syncSaved(force = retry)
-                setState { copy(loading = false, loaded = true) }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                val message = networkMonitor.connectionMessage(context, error) ?: error.serverDetail()
-                setState { copy(loading = false, loaded = true, error = message) }
+            // My recipes and the saved list don't depend on each other, so they load side by side.
+            val failure = coroutineScope {
+                val mine = async { attempt { recipes.load() } }
+                val saved = async { attempt { drinks.syncSaved(force = retry) } }
+                mine.await() ?: saved.await()
             }
+            val message = failure?.let { networkMonitor.connectionMessage(context, it) ?: it.serverDetail() }
+            setState { copy(loading = false, refreshing = false, loaded = true, error = message) }
         }
     }
+
+    /** Runs [block], returning what it threw instead of throwing it; cancellation still cancels. */
+    private suspend fun attempt(block: suspend () -> Unit): Exception? =
+        try {
+            block()
+            null
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            error
+        }
 
     /** The hero carousel is a bonus: a failed My Bar pull leaves the rest of the screen alone. */
     private suspend fun syncBar() {

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -22,13 +21,15 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -40,7 +41,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.capstone.nik.mixology.R
 import com.capstone.nik.mixology.data.Drink
 import com.capstone.nik.mixology.ui.components.DrinkCard
+import com.capstone.nik.mixology.ui.components.DrinkGridColumns
 import com.capstone.nik.mixology.ui.components.DrinkListItem
+import com.capstone.nik.mixology.ui.components.DrinkResultsSkeleton
+import com.capstone.nik.mixology.ui.components.LocalCollapsingHeader
+import com.capstone.nik.mixology.ui.components.collapsingHeaderScroll
 import com.capstone.nik.mixology.ui.components.DrinkResultsHeader
 import com.capstone.nik.mixology.ui.components.DrinkResultsNoMatches
 import com.capstone.nik.mixology.ui.components.DrinkViewToggle
@@ -71,9 +76,11 @@ fun MyRecipesRoute(
         onRetry = { viewModel.onIntent(MyRecipesIntent.Retry) },
         onToggleListView = { viewModel.onIntent(MyRecipesIntent.ToggleListView) },
         onQueryChanged = { viewModel.onIntent(MyRecipesIntent.QueryChanged(it)) },
+        onRefresh = { viewModel.onIntent(MyRecipesIntent.Refresh) },
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MyRecipesScreen(
     state: MyRecipesUiState,
@@ -83,8 +90,17 @@ fun MyRecipesScreen(
     onToggleListView: () -> Unit,
     onQueryChanged: (String) -> Unit = {},
     onImportRecipe: () -> Unit = {},
+    onRefresh: () -> Unit = {},
 ) {
-    Box(modifier = Modifier.fillMaxSize()) {
+    // Filtering runs once per list or query change, not on every recomposition.
+    val visible = remember(state.recipes, state.query) { state.visible }
+    val noMatches = state.recipes.isNotEmpty() && visible.isEmpty()
+    val collapsingHeader = LocalCollapsingHeader.current
+    PullToRefreshBox(
+        isRefreshing = state.refreshing,
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize(),
+    ) {
         val count = pluralStringResource(R.plurals.my_recipes_count, state.recipes.size, state.recipes.size)
         // The search field and toggle lead the list, so they scroll away with the recipes.
         val header: @Composable (Modifier) -> Unit = { modifier ->
@@ -100,33 +116,41 @@ fun MyRecipesScreen(
         }
         when {
             state.recipes.isNotEmpty() && state.listView -> LazyColumn(
-                modifier = Modifier.fillMaxSize().testTag("my_recipes_list"),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .collapsingHeaderScroll(collapsingHeader)
+                    .testTag("my_recipes_list"),
                 contentPadding = PaddingValues(bottom = FabClearance),
             ) {
-                item(key = HEADER_KEY) { header(Modifier) }
-                if (state.noMatches) {
-                    item(key = NO_MATCHES_KEY) { DrinkResultsNoMatches(Modifier.testTag("my_recipes_no_matches")) }
+                item(key = HEADER_KEY, contentType = HEADER_KEY) { header(Modifier) }
+                if (noMatches) {
+                    item(key = NO_MATCHES_KEY, contentType = NO_MATCHES_KEY) {
+                        DrinkResultsNoMatches(Modifier.testTag("my_recipes_no_matches"))
+                    }
                 }
-                lazyListItems(state.visible, key = { it.id }) { recipe ->
+                lazyListItems(visible, key = { it.id }, contentType = { RECIPE_TYPE }) { recipe ->
                     DrinkListItem(drink = recipe, onDrinkClick = onRecipeClick, onToggleSaved = {})
                 }
             }
             state.recipes.isNotEmpty() -> LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                modifier = Modifier.fillMaxSize().testTag("my_recipes_grid"),
+                columns = DrinkGridColumns,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .collapsingHeaderScroll(collapsingHeader)
+                    .testTag("my_recipes_grid"),
                 contentPadding = PaddingValues(GridGutter, GridGutter, GridGutter, FabClearance),
                 horizontalArrangement = Arrangement.spacedBy(GridGutter),
                 verticalArrangement = Arrangement.spacedBy(GridGutter),
             ) {
-                item(key = HEADER_KEY, span = { GridItemSpan(maxLineSpan) }) {
+                item(key = HEADER_KEY, span = { GridItemSpan(maxLineSpan) }, contentType = HEADER_KEY) {
                     header(Modifier.bleedHorizontally(GridGutter))
                 }
-                if (state.noMatches) {
-                    item(key = NO_MATCHES_KEY, span = { GridItemSpan(maxLineSpan) }) {
+                if (noMatches) {
+                    item(key = NO_MATCHES_KEY, span = { GridItemSpan(maxLineSpan) }, contentType = NO_MATCHES_KEY) {
                         DrinkResultsNoMatches(Modifier.testTag("my_recipes_no_matches"))
                     }
                 }
-                items(state.visible, key = { it.id }) { recipe ->
+                items(visible, key = { it.id }, contentType = { RECIPE_TYPE }) { recipe ->
                     DrinkCard(
                         item = recipe,
                         onClick = { onRecipeClick(recipe) },
@@ -140,10 +164,11 @@ fun MyRecipesScreen(
                 DrinkViewToggle(listView = state.listView, onToggleListView = onToggleListView)
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     when {
-                        state.loading -> CircularProgressIndicator(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .testTag("my_recipes_loading"),
+                        state.loading -> DrinkResultsSkeleton(
+                            listView = state.listView,
+                            posterAspectRatio = SavedDrinkCardAspectRatio,
+                            gutter = GridGutter,
+                            modifier = Modifier.testTag("my_recipes_loading"),
                         )
                         state.error != null -> EmptyState(
                             icon = Icons.Outlined.CloudOff,
@@ -215,4 +240,5 @@ private val FabClearance = 148.dp
 private val GridGutter = 6.dp
 private const val HEADER_KEY = "my_recipes_header"
 private const val NO_MATCHES_KEY = "my_recipes_no_matches"
+private const val RECIPE_TYPE = "recipe"
 

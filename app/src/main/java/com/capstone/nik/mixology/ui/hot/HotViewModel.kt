@@ -14,6 +14,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -41,6 +42,7 @@ class HotViewModel @Inject constructor(
             is HotIntent.ToggleSaved -> toggleSaved(intent.item)
             is HotIntent.OpenDrink -> sendEffect(HotEffect.OpenDrink(intent.drink))
             is HotIntent.SeeAll -> sendEffect(HotEffect.OpenFilter(intent.filter))
+            HotIntent.Refresh -> refresh()
             HotIntent.Retry -> {
                 setState { copy(error = null) }
                 networkMonitor.retry()
@@ -82,10 +84,23 @@ class HotViewModel @Inject constructor(
         refreshRemote()
     }
 
-    private fun refreshRemote() {
+    private fun refresh() {
+        if (currentState.refreshing) return
+        setState { copy(refreshing = true) }
         viewModelScope.launch {
             try {
-                repository.refreshCatalogs()
+                refreshRemote(force = true).joinAll()
+            } finally {
+                setState { copy(refreshing = false) }
+            }
+        }
+    }
+
+    /** [force]: a pull to refresh, which asks for the catalog even when the stored one is recent. */
+    private fun refreshRemote(force: Boolean = false): List<Job> {
+        val catalog = viewModelScope.launch {
+            try {
+                repository.refreshCatalogs(force = force)
                 setState { copy(error = null) }
             } catch (e: CancellationException) {
                 throw e
@@ -99,11 +114,11 @@ class HotViewModel @Inject constructor(
             .map { it.filter }
             .filter { it.kind == FilterKind.DRINK_TYPE }
             .ifEmpty { fallbackFilters }
-        fetchFilters(filters)
+        return listOf(catalog) + fetchFilters(filters)
     }
 
-    private fun fetchFilters(filters: List<DrinkFilter>) {
-        filters.forEach { filter ->
+    private fun fetchFilters(filters: List<DrinkFilter>): List<Job> =
+        filters.map { filter ->
             viewModelScope.launch {
                 try {
                     repository.fetchAndCache(filter)
@@ -117,7 +132,6 @@ class HotViewModel @Inject constructor(
                 }
             }
         }
-    }
 
     /** Keeps a connection error a sibling request already reported. */
     private fun onFailure(error: Exception) {

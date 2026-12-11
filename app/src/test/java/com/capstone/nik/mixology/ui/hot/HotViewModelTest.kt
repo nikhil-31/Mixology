@@ -17,6 +17,7 @@ import com.capstone.nik.mixology.repository.FilterKind
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -97,6 +98,23 @@ class HotViewModelTest {
                 state.visibleCategories.firstOrNull()?.filter == DrinkFilter.RECENTLY_VIEWED
             }
             assertEquals("9", withRecent.visibleCategories.first().drinks.single().id)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun refresh_asksForTheCatalogAgain_andEndsRefreshing() = runTest {
+        service.drinkTypesByQuery = mapOf(
+            "Cocktail" to CocktailDbResponse(listOf(cocktailDrink("1", "Negroni"))),
+        )
+        viewModel = createViewModel()
+        viewModel.state.test {
+            awaitItemUntil { !it.loading }
+            val before = service.catalogListCalls
+            viewModel.onIntent(HotIntent.Refresh)
+            awaitItemUntil { it.refreshing }
+            awaitItemUntil { !it.refreshing }
+            assertTrue(service.catalogListCalls > before)
             cancelAndIgnoreRemainingEvents()
         }
     }

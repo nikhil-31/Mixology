@@ -13,25 +13,21 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items as lazyListItems
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.LocalBar
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -39,8 +35,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,7 +50,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -65,10 +58,13 @@ import com.capstone.nik.mixology.R
 import com.capstone.nik.mixology.data.Drink
 import com.capstone.nik.mixology.repository.FilterKind
 import com.capstone.nik.mixology.ui.components.DrinkCard
+import com.capstone.nik.mixology.ui.components.DrinkGridColumns
 import com.capstone.nik.mixology.ui.components.DrinkListItem
+import com.capstone.nik.mixology.ui.components.DrinkResultsSkeleton
 import com.capstone.nik.mixology.ui.components.DrinkViewToggle
 import com.capstone.nik.mixology.ui.components.EmptyState
 import com.capstone.nik.mixology.ui.components.IngredientImage
+import com.capstone.nik.mixology.ui.components.SearchField
 import com.capstone.nik.mixology.ui.components.SectionHeader
 import com.capstone.nik.mixology.ui.model.ingredientImageUrl
 import com.capstone.nik.mixology.ui.mvi.CollectMviEffects
@@ -188,35 +184,18 @@ fun SearchScreen(
                         contentDescription = stringResource(R.string.content_desc_up_navigation),
                     )
                 }
-                TextField(
+                SearchField(
                     value = queryText,
                     onValueChange = { value ->
                         queryText = value
                         emitSearch(value)
                     },
-                    singleLine = true,
-                    placeholder = { Text(stringResource(R.string.action_search)) },
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        cursorColor = MaterialTheme.colorScheme.primary,
-                        focusedIndicatorColor = MaterialTheme.colorScheme.primary,
-                        unfocusedIndicatorColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
-                    ),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { submitSearch() }),
+                    onSearch = ::submitSearch,
                     modifier = Modifier
                         .weight(1f)
+                        .padding(end = 12.dp, top = 4.dp, bottom = 4.dp)
                         .focusRequester(focusRequester),
                 )
-                IconButton(onClick = { submitSearch() }) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = stringResource(R.string.action_search),
-                    )
-                }
             }
             SearchModeChips(
                 mode = state.mode,
@@ -227,8 +206,13 @@ fun SearchScreen(
                 onToggleListView = onToggleListView,
             )
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                val hasResults = state.results.isNotEmpty() || state.myRecipes.isNotEmpty()
                 when {
-                    state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    // Only an empty screen waits on the search; otherwise the last results stay.
+                    state.loading && !hasResults -> DrinkResultsSkeleton(
+                        listView = state.listView,
+                        modifier = Modifier.testTag("search_loading"),
+                    )
                     state.errorRes != null -> EmptyState(
                         icon = Icons.Outlined.CloudOff,
                         title = stringResource(state.errorRes),
@@ -253,15 +237,19 @@ fun SearchScreen(
                         contentPadding = PaddingValues(bottom = 50.dp),
                     ) {
                         if (state.myRecipes.isNotEmpty()) {
-                            item(key = "my_recipes_header") { SearchSectionHeader(R.string.my_recipes_title, "search_my_recipes") }
-                            lazyListItems(state.myRecipes, key = { it.id }) { item ->
+                            item(key = "my_recipes_header", contentType = HEADER_TYPE) {
+                                SearchSectionHeader(R.string.my_recipes_title, "search_my_recipes")
+                            }
+                            lazyListItems(state.myRecipes, key = { it.id }, contentType = { DRINK_TYPE }) { item ->
                                 DrinkListItem(drink = item, onDrinkClick = onDrinkClick, onToggleSaved = onToggleSaved)
                             }
                             if (state.results.isNotEmpty()) {
-                                item(key = "catalog_header") { SearchSectionHeader(R.string.search_catalog_results, "search_catalog") }
+                                item(key = "catalog_header", contentType = HEADER_TYPE) {
+                                    SearchSectionHeader(R.string.search_catalog_results, "search_catalog")
+                                }
                             }
                         }
-                        lazyListItems(state.results, key = { it.id }) { item ->
+                        lazyListItems(state.results, key = { it.id }, contentType = { DRINK_TYPE }) { item ->
                             DrinkListItem(
                                 drink = item,
                                 onDrinkClick = onDrinkClick,
@@ -270,17 +258,21 @@ fun SearchScreen(
                         }
                     }
                     else -> LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
+                        columns = DrinkGridColumns,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(6.dp, 6.dp, 6.dp, 50.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         if (state.myRecipes.isNotEmpty()) {
-                            item(key = "my_recipes_header", span = { GridItemSpan(maxLineSpan) }) {
+                            item(
+                                key = "my_recipes_header",
+                                span = { GridItemSpan(maxLineSpan) },
+                                contentType = HEADER_TYPE,
+                            ) {
                                 SearchSectionHeader(R.string.my_recipes_title, "search_my_recipes")
                             }
-                            items(state.myRecipes, key = { it.id }) { item ->
+                            items(state.myRecipes, key = { it.id }, contentType = { DRINK_TYPE }) { item ->
                                 DrinkCard(
                                     item = item,
                                     onClick = { onDrinkClick(item) },
@@ -288,7 +280,11 @@ fun SearchScreen(
                                 )
                             }
                             if (state.results.isNotEmpty()) {
-                                item(key = "catalog_header", span = { GridItemSpan(maxLineSpan) }) {
+                                item(
+                                    key = "catalog_header",
+                                    span = { GridItemSpan(maxLineSpan) },
+                                    contentType = HEADER_TYPE,
+                                ) {
                                     SearchSectionHeader(R.string.search_catalog_results, "search_catalog")
                                 }
                             }
@@ -296,6 +292,7 @@ fun SearchScreen(
                         items(
                             items = state.results,
                             key = { item -> item.id },
+                            contentType = { DRINK_TYPE },
                         ) { item ->
                             DrinkCard(
                                 item = item,
@@ -305,10 +302,22 @@ fun SearchScreen(
                         }
                     }
                 }
+                // A thin bar over the kept results while the next search runs.
+                if (state.loading && hasResults) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.TopCenter)
+                            .testTag("search_progress"),
+                    )
+                }
             }
         }
     }
 }
+
+private const val HEADER_TYPE = "header"
+private const val DRINK_TYPE = "drink"
 
 @Composable
 private fun SearchSectionHeader(titleRes: Int, tag: String) {

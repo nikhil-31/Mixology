@@ -17,6 +17,8 @@ import com.capstone.nik.mixology.data.SessionStore
 import com.capstone.nik.mixology.repository.BarSync
 import com.capstone.nik.mixology.repository.DrinkRepository
 import com.capstone.nik.mixology.repository.NetworkRecipeRepository
+import com.capstone.nik.mixology.repository.SavedSync
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.capstone.nik.mixology.ui.model.IngredientMeasure
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -40,6 +42,7 @@ class RecipesHomeViewModelTest {
     private lateinit var database: MixologyDatabase
     private val cocktails = FakeCocktailService()
     private lateinit var recipes: NetworkRecipeRepository
+    private val recipeService = FakeRecipeService()
 
     @Before
     fun setUp() {
@@ -52,7 +55,7 @@ class RecipesHomeViewModelTest {
         sessions.clear()
         sessions.save("token", 3600, "ada@example.com", "Ada", uid = "uid-1", access = "trial")
         val subscriptions = SubscriptionRepository(FakeBillingService(), FakeStoreBilling(), sessions)
-        recipes = NetworkRecipeRepository(FakeRecipeService(), subscriptions, sessions)
+        recipes = NetworkRecipeRepository(recipeService, subscriptions, sessions)
     }
 
     @After
@@ -60,14 +63,68 @@ class RecipesHomeViewModelTest {
         database.close()
     }
 
-    private fun drinkRepository(barSync: BarSync = BarSync.None) = DrinkRepository(
+    private fun drinkRepository(barSync: BarSync = BarSync.None, savedSync: SavedSync = SavedSync.None) = DrinkRepository(
         database.drinkDao(),
         database.shoppingDao(),
         database.barDao(),
         cocktails,
         context,
+        savedSync = savedSync,
         barSync = barSync,
     )
+
+    /** Counts [sync] calls; otherwise keeps saves in memory. */
+    private class CountingSavedSync : SavedSync {
+        var syncs = 0
+        override val savedIds = MutableStateFlow<Set<String>>(emptySet())
+        override val notes = MutableStateFlow<Map<String, String>>(emptyMap())
+        override fun push(id: String, saved: Boolean) {
+            savedIds.value = if (saved) savedIds.value + id else savedIds.value - id
+        }
+        override fun pushNotes(id: String, notes: String) = Unit
+        override suspend fun sync() {
+            syncs++
+        }
+    }
+
+    @Test
+    fun aFailedRecipesLoad_stillSyncsSaved_andShowsTheError() = runTest {
+        recipeService.failWith = 500
+        val saved = CountingSavedSync()
+        val viewModel = RecipesHomeViewModel(
+            recipes,
+            drinkRepository(savedSync = saved),
+            NetworkMonitor.forTests(online = true),
+            context,
+        )
+
+        viewModel.state.test {
+            val loaded = awaitItemUntil { it.loaded && !it.loading }
+            assertEquals("Error 500", loaded.error)
+            cancelAndIgnoreRemainingEvents()
+        }
+        assertEquals(1, saved.syncs)
+    }
+
+    @Test
+    fun refresh_forcesASavedSync_andEndsRefreshing() = runTest {
+        val saved = CountingSavedSync()
+        val viewModel = RecipesHomeViewModel(
+            recipes,
+            drinkRepository(savedSync = saved),
+            NetworkMonitor.forTests(online = true),
+            context,
+        )
+        viewModel.state.test {
+            awaitItemUntil { it.loaded && !it.loading }
+            viewModel.onIntent(RecipesHomeIntent.Refresh)
+            val done = awaitItemUntil { it.loaded && !it.loading && !it.refreshing }
+            assertNull(done.error)
+            cancelAndIgnoreRemainingEvents()
+        }
+        // The first load and the pull, which asks again even though the first was just now.
+        assertEquals(2, saved.syncs)
+    }
 
     @Test
     fun importRecipe_opensImport() = runTest {

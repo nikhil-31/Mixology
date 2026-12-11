@@ -38,8 +38,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -65,6 +63,7 @@ import com.capstone.nik.mixology.repository.FilterKind
 import com.capstone.nik.mixology.ui.components.ConnectionErrorState
 import com.capstone.nik.mixology.ui.components.IngredientImage
 import com.capstone.nik.mixology.ui.components.LocalCollapsingHeader
+import com.capstone.nik.mixology.ui.components.SearchField
 import com.capstone.nik.mixology.ui.components.bleedHorizontally
 import com.capstone.nik.mixology.ui.components.collapsingHeaderScroll
 import com.capstone.nik.mixology.ui.model.ingredientImageUrl
@@ -180,7 +179,7 @@ private fun CatalogHeader(
                 queryText = state.query
             }
         }
-        TextField(
+        SearchField(
             value = queryText,
             onValueChange = { value ->
                 queryText = value
@@ -189,12 +188,6 @@ private fun CatalogHeader(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            singleLine = true,
-            placeholder = { Text(stringResource(R.string.action_search)) },
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-            ),
         )
     }
 }
@@ -225,15 +218,15 @@ private fun CatalogTermGrid(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = HEADER_KEY, span = { GridItemSpan(maxLineSpan) }) {
+        item(key = HEADER_KEY, span = { GridItemSpan(maxLineSpan) }, contentType = HEADER_KEY) {
             Box(Modifier.bleedHorizontally(GridPadding)) { header() }
         }
         if (terms.isEmpty()) {
-            item(key = NO_MATCHES_KEY, span = { GridItemSpan(maxLineSpan) }) {
+            item(key = NO_MATCHES_KEY, span = { GridItemSpan(maxLineSpan) }, contentType = NO_MATCHES_KEY) {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CatalogNoTerms() }
             }
         }
-        items(terms, key = { it }) { term ->
+        items(terms, key = { it }, contentType = { "term" }) { term ->
             CatalogTermTile(
                 term = term,
                 kind = kind,
@@ -253,7 +246,7 @@ private fun CatalogTermIndex(
     header: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val sections = groupCatalogTermsByLetter(terms)
+    val sections = remember(terms) { groupCatalogTermsByLetter(terms) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val showIndex = sections.size >= 6
@@ -263,14 +256,14 @@ private fun CatalogTermIndex(
             modifier = modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 24.dp, end = if (showIndex) 28.dp else 0.dp),
         ) {
-            item(key = HEADER_KEY) { header() }
+            item(key = HEADER_KEY, contentType = HEADER_KEY) { header() }
             if (terms.isEmpty()) {
-                item(key = NO_MATCHES_KEY) {
+                item(key = NO_MATCHES_KEY, contentType = NO_MATCHES_KEY) {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CatalogNoTerms() }
                 }
             }
             sections.forEach { section ->
-                item(key = "letter-${section.letter}") {
+                item(key = "letter-${section.letter}", contentType = "letter") {
                     Text(
                         text = section.letter,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
@@ -279,7 +272,7 @@ private fun CatalogTermIndex(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                items(section.terms, key = { "${section.letter}-$it" }) { term ->
+                items(section.terms, key = { "${section.letter}-$it" }, contentType = { "term" }) { term ->
                     CatalogTermRow(
                         term = term,
                         kind = kind,

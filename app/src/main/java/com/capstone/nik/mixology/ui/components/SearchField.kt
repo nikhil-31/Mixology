@@ -1,6 +1,8 @@
 package com.capstone.nik.mixology.ui.components
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
@@ -14,15 +16,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.capstone.nik.mixology.R
 
+/**
+ * The app's rounded search field. With [onSearch] the magnifier becomes a Search button and the
+ * keyboard shows a Search key, both calling it; without, typing is the whole search.
+ */
 @Composable
 fun SearchField(
     value: String,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     placeholder: String = stringResource(R.string.action_search),
+    onSearch: (() -> Unit)? = null,
 ) {
     TextField(
         value = value,
@@ -30,7 +38,17 @@ fun SearchField(
         modifier = modifier,
         singleLine = true,
         placeholder = { Text(placeholder) },
-        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        leadingIcon = if (onSearch == null) {
+            { Icon(Icons.Filled.Search, contentDescription = null) }
+        } else {
+            {
+                IconButton(onClick = onSearch) {
+                    Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.action_search))
+                }
+            }
+        },
+        keyboardOptions = if (onSearch == null) KeyboardOptions.Default else KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { onSearch?.invoke() }),
         trailingIcon = if (value.isEmpty()) {
             null
         } else {

@@ -33,6 +33,7 @@ class MyRecipesViewModel @Inject constructor(
     override fun onIntent(intent: MyRecipesIntent) {
         when (intent) {
             MyRecipesIntent.Retry -> load()
+            MyRecipesIntent.Refresh -> load(fromUser = true)
             is MyRecipesIntent.QueryChanged -> setState { copy(query = intent.query) }
             is MyRecipesIntent.OpenRecipe -> sendEffect(MyRecipesEffect.OpenRecipe(intent.recipe))
             MyRecipesIntent.AddRecipe -> sendEffect(MyRecipesEffect.OpenEditor)
@@ -40,18 +41,19 @@ class MyRecipesViewModel @Inject constructor(
         }
     }
 
-    private fun load() {
+    /** [fromUser]: a pull to refresh, which shows its own indicator until the list is back. */
+    private fun load(fromUser: Boolean = false) {
         if (currentState.loading) return
-        setState { copy(loading = true, error = null) }
+        setState { copy(loading = true, refreshing = fromUser, error = null) }
         viewModelScope.launch {
             try {
                 recipes.load()
-                setState { copy(loading = false, loaded = true) }
+                setState { copy(loading = false, refreshing = false, loaded = true) }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 val message = networkMonitor.connectionMessage(context, error) ?: error.serverDetail()
-                setState { copy(loading = false, error = message) }
+                setState { copy(loading = false, refreshing = false, error = message) }
             }
         }
     }

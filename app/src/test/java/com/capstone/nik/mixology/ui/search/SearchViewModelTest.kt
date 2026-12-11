@@ -246,6 +246,35 @@ class SearchViewModelTest {
         assertEquals(listOf("Highball Hero"), viewModel.state.value.results.map { it.name })
     }
 
+    @Test
+    fun aNewSearch_keepsTheLastResultsUntilItsOwnArrive() = runTest(dispatcher) {
+        seedRecipe("1", "Mojito")
+        viewModel.onIntent(SearchIntent.Search("mo", commit = true))
+        advanceUntilIdle()
+        assertEquals(listOf("Mojito"), viewModel.state.value.results.map { it.name })
+
+        seedRecipe("2", "Mojito Royale")
+        viewModel.onIntent(SearchIntent.Search("moji"))
+        runCurrent()
+        assertTrue(viewModel.state.value.loading)
+        assertEquals(listOf("Mojito"), viewModel.state.value.results.map { it.name })
+
+        advanceUntilIdle()
+        assertTrue(!viewModel.state.value.loading)
+        assertEquals(listOf("Mojito Royale"), viewModel.state.value.results.map { it.name })
+    }
+
+    @Test
+    fun aQueryTooShortToSearch_clearsTheResults() = runTest(dispatcher) {
+        seedRecipe("1", "Mojito")
+        viewModel.onIntent(SearchIntent.Search("mo", commit = true))
+        advanceUntilIdle()
+        viewModel.onIntent(SearchIntent.Search("m"))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.results.isEmpty())
+        assertTrue(!viewModel.state.value.loading)
+    }
+
     private fun seedRecipe(id: String, name: String, ingredient: String = "Gin") {
         val response = CocktailDbResponse(listOf(cocktailDrink(id, name, ingredient = ingredient)))
         service.search = response

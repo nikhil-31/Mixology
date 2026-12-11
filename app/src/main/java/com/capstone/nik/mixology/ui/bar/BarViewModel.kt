@@ -14,8 +14,10 @@ import com.capstone.nik.mixology.ui.mvi.MviViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import javax.inject.Inject
 
 @HiltViewModel
@@ -155,9 +157,17 @@ class BarViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 repository.retryBarRecommendations()
-                repository.syncBar()
-                repository.refreshBarTerms()
-                repository.refreshCatalogs(force = true)
+                // All at once, and only the ingredient list: the bar shows no other catalog list.
+                // A failed ingredient list doesn't cut the bar sync short: the supervisor keeps a
+                // failure from cancelling the others until it is awaited, in this order.
+                supervisorScope {
+                    val sync = async { repository.syncBar() }
+                    val terms = async { repository.refreshBarTerms() }
+                    val catalog = async { repository.refreshIngredientCatalog() }
+                    sync.await()
+                    terms.await()
+                    catalog.await()
+                }
                 setState { copy(error = null) }
             } catch (e: CancellationException) {
                 throw e

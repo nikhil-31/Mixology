@@ -173,6 +173,17 @@ class DrinkRepository @Inject constructor(
         }
     }
 
+    /**
+     * Loads only the ingredient list into Room, for My Bar's pull to refresh, which shows no
+     * other list. The other lists and their [CATALOG_TTL_MS] clock are left alone. A failure
+     * keeps the stored list and throws.
+     */
+    suspend fun refreshIngredientCatalog() {
+        catalogLock.withLock {
+            dao.replaceCatalog(FilterKind.INGREDIENT.name, terms(service.listIngredients()))
+        }
+    }
+
     private suspend fun catalogIsFresh(): Boolean {
         val fetchedAt = catalogPrefs.getLong(KEY_CATALOG_FETCHED_AT, 0L)
         val age = now() - fetchedAt

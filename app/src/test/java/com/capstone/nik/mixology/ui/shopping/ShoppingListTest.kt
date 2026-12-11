@@ -7,6 +7,7 @@ import com.capstone.nik.mixology.ui.model.IngredientMeasure
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -203,5 +204,22 @@ class ShoppingListTest {
         val rows = reviewRows(vodka, bar = listOf("Lemon"))
         assertTrue(rows.first { it.name == "Lemon vodka" }.inBar)
         assertFalse(rows.first { it.name == "Honey" }.inBar)
+    }
+
+    @Test
+    fun uiState_worksOutItsDerivedListsOncePerState_andAgainForACopy() {
+        val state = ShoppingUiState(sections = sections(limeChecked = true), bar = setOf("tequila"))
+        assertSame(state.items, state.items)
+        assertSame(state.combined, state.combined)
+        assertSame(state.owned, state.owned)
+        assertEquals(3, state.total)
+        assertEquals(1, state.checkedCount)
+        assertEquals(setOf(1L), state.owned)
+
+        // A copy with other sections or another bar doesn't keep the old answers.
+        val next = state.copy(sections = sections(limeChecked = true, daiquiriChecked = true), bar = emptySet())
+        assertEquals(2, next.checkedCount)
+        assertEquals(emptySet<Long>(), next.owned)
+        assertEquals(state, state.copy())
     }
 }

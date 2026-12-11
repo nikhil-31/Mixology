@@ -22,6 +22,7 @@ import com.capstone.nik.mixology.ui.ada.AdaInbox
 import com.capstone.nik.mixology.repository.DrinkRepository
 import com.capstone.nik.mixology.ui.model.IngredientMeasure
 import com.google.firebase.analytics.FirebaseAnalytics
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -349,6 +350,59 @@ class BarViewModelTest {
         val items = database.shoppingDao().getAll()
         assertEquals(listOf("Dry Vermouth" to "11728"), items.map { it.name to it.drinkId })
         assertTrue(viewModel.state.value.bar.isEmpty())
+    }
+
+    @Test
+    fun refresh_syncsTheBarAndLoadsItsIngredientsTogether_andNoOtherCatalogList() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val release = CompletableDeferred<Unit>()
+        var pulls = 0
+        val sync = object : BarSync {
+            override fun push(name: String, owned: Boolean) = Unit
+            override suspend fun pull() {
+                pulls++
+                // The pull to refresh's sync waits, to see what runs alongside it.
+                if (pulls > 1) release.await()
+            }
+        }
+        val refreshing = BarViewModel(
+            DrinkRepository(
+                database.drinkDao(),
+                database.shoppingDao(),
+                database.barDao(),
+                service,
+                context,
+                barSync = sync,
+            ),
+            NetworkMonitor.forTests(),
+            analytics,
+        )
+        refreshing.state.test {
+            awaitItemUntil { !it.loading }
+            val before = service.catalogListCalls
+            refreshing.onIntent(BarIntent.Refresh)
+            awaitItemUntil { it.refreshing }
+            assertEquals(2, pulls)
+            // Asked for while the sync is still out, and only the ingredient list.
+            assertEquals(before + 1, service.catalogListCalls)
+            release.complete(Unit)
+            val done = awaitItemUntil { !it.refreshing }
+            assertEquals(null, done.error)
+            assertEquals(before + 1, service.catalogListCalls)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun refresh_thatCannotReachTheServer_saysSoAndStops() = runTest {
+        viewModel.state.test {
+            awaitItemUntil { !it.loading }
+            service.failWithIo = true
+            viewModel.onIntent(BarIntent.Refresh)
+            val failed = awaitItemUntil { !it.refreshing && it.error != null }
+            assertEquals(false, failed.refreshing)
+            cancelAndIgnoreRemainingEvents()
+        }
     }
 }
 

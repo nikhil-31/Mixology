@@ -17,12 +17,17 @@ data class ShoppingUiState(
     /** The list has been read from the device, so an empty one really is empty. */
     val loaded: Boolean = true,
 ) {
-    val items: List<ShoppingItemEntity> get() = sections.flatMap { it.items }
+    // Worked out once per state, on first read, rather than on every read: a recomposition
+    // reads these several times. They are not constructor properties, so equals and copy
+    // ignore them, and a copy works them out again from its own sections.
+    val items: List<ShoppingItemEntity> by lazy(LazyThreadSafetyMode.PUBLICATION) { sections.flatMap { it.items } }
     val total: Int get() = items.size
-    val checkedCount: Int get() = items.count { it.checked }
-    val combined: List<CombinedShoppingItem> get() = combineByIngredient(sections)
+    val checkedCount: Int by lazy(LazyThreadSafetyMode.PUBLICATION) { items.count { it.checked } }
+    val combined: List<CombinedShoppingItem> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        combineByIngredient(sections)
+    }
     /** Ids of unchecked items My Bar already has. */
-    val owned: Set<Long> get() = ownedOpen(sections, bar)
+    val owned: Set<Long> by lazy(LazyThreadSafetyMode.PUBLICATION) { ownedOpen(sections, bar) }
 }
 
 data class ReviewUi(

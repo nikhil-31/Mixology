@@ -1,7 +1,12 @@
 package com.capstone.nik.mixology.ui.bar
 
 import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -11,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.dp
 import com.capstone.nik.mixology.data.Drink
 import com.capstone.nik.mixology.Network.ConnectionError
 import com.capstone.nik.mixology.repository.BarAlmostDrink
@@ -541,6 +547,69 @@ class BarScreenTest {
         val vodkaTop = composeRule.onNodeWithTag("bar_term_Vodka").fetchSemanticsNode().boundsInRoot.top
         val ginTop = composeRule.onNodeWithTag("bar_term_Gin").fetchSemanticsNode().boundsInRoot.top
         assertTrue(vodkaTop < ginTop)
+    }
+
+    @Test
+    fun picker_opensOverTheBarAndClosesBackToIt() {
+        var picking by mutableStateOf(false)
+        composeRule.setContent {
+            MixologyTheme {
+                BarScreen(
+                    state = BarUiState(
+                        loading = false,
+                        picking = picking,
+                        bar = listOf("Gin"),
+                        catalogTerms = terms("Gin", "Campari"),
+                        visibleTerms = terms("Gin", "Campari"),
+                    ),
+                    onOpenPicker = { picking = true },
+                    onClosePicker = { picking = false },
+                    onQueryChanged = {},
+                    onToggleIngredient = {},
+                    onDrinkClick = {},
+                    onToggleSaved = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("bar_add").performClick()
+        composeRule.onNodeWithTag("bar_done").assertIsDisplayed()
+        composeRule.onNodeWithTag("bar_list").assertDoesNotExist()
+        composeRule.onNodeWithTag("bar_done").performClick()
+        composeRule.onNodeWithTag("bar_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("bar_done").assertDoesNotExist()
+    }
+
+    @Test
+    fun chipRemoveButtons_haveA48dpTouchArea() {
+        setBar(
+            BarUiState(
+                loading = false,
+                bar = listOf("Gin"),
+                almost = listOf(BarAlmostDrink(Drink("1", "Martini", ""), listOf("Dry Vermouth"))),
+            ),
+        )
+
+        composeRule.onNodeWithContentDescription("Remove Gin")
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    @Config(fontScale = 3f)
+    fun missingIngredientChips_growWithLargeText() {
+        setBar(
+            BarUiState(
+                loading = false,
+                bar = listOf("Gin"),
+                almost = listOf(BarAlmostDrink(Drink("1", "Martini", ""), listOf("Dry Vermouth"))),
+            ),
+        )
+
+        // A fixed 32 dp chip would cut the label off at this text size.
+        composeRule.onNodeWithTag("bar_almost_add_1_Dry Vermouth")
+            .performScrollTo()
+            .assertHeightIsAtLeast(36.dp)
     }
 
     private fun setBar(

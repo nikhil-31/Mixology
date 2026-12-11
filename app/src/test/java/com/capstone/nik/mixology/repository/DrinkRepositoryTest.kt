@@ -471,6 +471,29 @@ class DrinkRepositoryTest {
     }
 
     @Test
+    fun refreshIngredientCatalog_asksForTheIngredientsAlone() = runTest {
+        service.ingredients = catalog("Gin")
+        service.glasses = catalog("Coupe")
+        repository.refreshCatalogs()
+        val before = service.catalogListCalls
+
+        service.ingredients = catalog("Rum", "Gin")
+        service.glasses = catalog("Highball")
+        repository.refreshIngredientCatalog()
+        assertEquals(before + 1, service.catalogListCalls)
+        assertEquals(listOf("Gin", "Rum"), repository.observeCatalog(FilterKind.INGREDIENT).first())
+        assertEquals(listOf("Coupe"), repository.observeCatalog(FilterKind.GLASS).first())
+
+        service.failWithIo = true
+        try {
+            repository.refreshIngredientCatalog()
+            fail("expected the refresh to fail")
+        } catch (expected: java.net.ConnectException) {
+        }
+        assertEquals(listOf("Gin", "Rum"), repository.observeCatalog(FilterKind.INGREDIENT).first())
+    }
+
+    @Test
     fun refreshCatalogs_failureKeepsTheStoredTerms() = runTest {
         var clock = 1_000L
         repository.now = { clock }

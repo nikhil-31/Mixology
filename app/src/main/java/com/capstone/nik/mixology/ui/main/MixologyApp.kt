@@ -144,7 +144,6 @@ fun MixologyApp(
     val route = navBackStackEntry?.destination?.route
     val destination = rememberTabDestination(route, navBackStackEntry?.arguments)
     val overlay = isOverlayRoute(route)
-    val underStatusBar = drawsUnderStatusBar(route)
     val showTwoPane = showsTwoPaneDetails(twoPane, route, destination)
     val selectDrinkTwoPane = rememberUpdatedState(showTwoPane)
     val context = LocalContext.current
@@ -161,6 +160,8 @@ fun MixologyApp(
     val adConsent = remember { appEntry.adConsentController() }
     val online by networkMonitor.online.collectAsStateWithLifecycle()
     val serverReachable by networkMonitor.serverReachable.collectAsStateWithLifecycle()
+    val connectionError = connectionBannerError(online, serverReachable)
+    val underStatusBar = drawsUnderStatusBar(route, connectionBanner = connectionError != null)
     val canRequestAds by adConsent.canRequestAds.collectAsStateWithLifecycle()
     val privacyOptionsRequired by adConsent.privacyOptionsRequired.collectAsStateWithLifecycle()
     val activity = context.findActivity()
@@ -384,7 +385,7 @@ fun MixologyApp(
                     )
                 }
                 ConnectionBanner(
-                    error = connectionBannerError(online, serverReachable),
+                    error = connectionError,
                     onRetry = networkMonitor::retry,
                 )
                 AnimatedTrialEndingBanner(
@@ -709,7 +710,7 @@ fun MixologyApp(
                                         wrapInScaffold = true,
                                         edgeToEdge = true,
                                     )
-                                    StatusBarScrim()
+                                    if (underStatusBar) StatusBarScrim()
                                 }
                             }
                         }
@@ -740,8 +741,12 @@ fun MixologyApp(
 internal fun usesNavigationRail(widthSizeClass: WindowWidthSizeClass): Boolean =
     widthSizeClass != WindowWidthSizeClass.Compact
 
-/** Full-screen details draws its photo behind the status bar. */
-internal fun drawsUnderStatusBar(route: String?): Boolean = isDetailsRoute(route)
+/**
+ * Full-screen details draws its photo behind the status bar, except while the connection
+ * banner shows: that sits above the page and must stay below the status bar.
+ */
+internal fun drawsUnderStatusBar(route: String?, connectionBanner: Boolean = false): Boolean =
+    isDetailsRoute(route) && !connectionBanner
 
 private fun PaddingValues.withoutTop(layoutDirection: LayoutDirection) = PaddingValues(
     start = calculateStartPadding(layoutDirection),

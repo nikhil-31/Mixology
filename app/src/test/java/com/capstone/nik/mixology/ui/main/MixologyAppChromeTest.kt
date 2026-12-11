@@ -253,4 +253,11 @@ class MixologyAppChromeTest {
         assertFalse(drawsUnderStatusBar(SEARCH_ROUTE))
         assertFalse(drawsUnderStatusBar(null))
     }
+
+    @Test
+    fun detailsStaysBelowTheStatusBarWhileTheConnectionBannerShows() {
+        // The banner sits above the page; drawn from the top of the screen it would be under the clock.
+        assertFalse(drawsUnderStatusBar(DETAILS_ROUTE, connectionBanner = true))
+        assertTrue(drawsUnderStatusBar(DETAILS_ROUTE, connectionBanner = false))
+    }
 }
